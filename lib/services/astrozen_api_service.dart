@@ -244,6 +244,7 @@ class AstrozenApiService {
     required String time,
     required String place,
     File? palmImage,
+    String handSide = 'Right Hand',
   }) async {
     try {
       final baseUrl = await getBaseUrl();
@@ -264,10 +265,11 @@ class AstrozenApiService {
               'dob': dob,
               'time': time,
               'place': place,
+              'handSide': handSide,
               'imageBase64': base64Img,
             }),
           )
-          .timeout(const Duration(seconds: 8));
+          .timeout(const Duration(seconds: 25));
 
       if (response.statusCode == 200) {
         final decoded = jsonDecode(response.body);
@@ -276,7 +278,7 @@ class AstrozenApiService {
         }
       }
     } catch (_) {
-      // Fallback to local AI astrology service
+      // Fallback to local biometric + AI astrology service
     }
 
     return AiAstrologyService.generateRoyalReading(
@@ -285,6 +287,7 @@ class AstrozenApiService {
       time: time,
       place: place,
       palmImage: palmImage,
+      handSide: handSide,
     );
   }
 

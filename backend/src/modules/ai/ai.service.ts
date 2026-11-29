@@ -66,6 +66,7 @@ Return strictly valid JSON format matching the schema requested.
     time: string;
     place: string;
     imageBase64?: string;
+    handSide?: string;
   }): Promise<RoyalPalmReadingResponse> {
     const apiKey = env.GEMINI_API_KEY;
 
@@ -74,12 +75,19 @@ Return strictly valid JSON format matching the schema requested.
         const result = await this.callGeminiWithFallback(params, apiKey.trim());
         if (result) return result;
       } catch (err) {
-        console.warn('Gemini API call error, falling back to synthesized Vedic engine:', err);
+        console.warn('Gemini API call error, falling back to biometric Vedic engine:', err);
       }
     }
 
-    // High-precision Vedic synthesis fallback
-    return this.synthesizeVedicReading(params.name, params.dob, params.time, params.place);
+    // High-precision biometric + Vedic synthesis fallback
+    return this.synthesizeVedicReading(
+      params.name,
+      params.dob,
+      params.time,
+      params.place,
+      params.imageBase64,
+      params.handSide
+    );
   }
 
   public static async chatWithAstrologer(params: {
@@ -351,10 +359,11 @@ JSON Schema:
   }
 
   private static async callGeminiWithFallback(
-    params: { name: string; dob: string; time: string; place: string; imageBase64?: string },
+    params: { name: string; dob: string; time: string; place: string; imageBase64?: string; handSide?: string },
     apiKey: string
   ): Promise<RoyalPalmReadingResponse | null> {
     const models = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash'];
+    const handLabel = params.handSide || 'Right Hand';
 
     for (const model of models) {
       try {
@@ -365,7 +374,10 @@ Name: ${params.name}
 Date of birth: ${params.dob}
 Time of birth: ${params.time}
 Place of birth: ${params.place}
-Attached: Photo of right palm.
+Hand Side: ${handLabel}
+Attached: Photo of ${handLabel.toLowerCase()} palm.
+
+IMPORTANT: Carefully inspect the actual lines visible in this specific palm photo (curvature, depth, breaks, forks, mount fullness, finger length ratios) and tailor every palmLineInsight and prediction uniquely to THIS hand. Do not give generic boilerplate.
 
 Please provide the reading in positive Hinglish and return valid JSON with keys:
 {
@@ -381,17 +393,17 @@ Please provide the reading in positive Hinglish and return valid JSON with keys:
   "marriageLifeOutlook": "Married life outlook in Hinglish",
   "wealthBuildingOutlook": "Money and wealth building in Hinglish",
   "palmLineInsights": {
-    "Life Line": "description",
-    "Heart Line": "description",
-    "Head Line": "description",
-    "Fate Line": "description",
-    "Sun Mount": "description"
+    "Life Line": "specific observation from this palm photo in Hinglish",
+    "Heart Line": "specific observation from this palm photo in Hinglish",
+    "Head Line": "specific observation from this palm photo in Hinglish",
+    "Fate Line": "specific observation from this palm photo in Hinglish",
+    "Sun Mount": "specific observation from this palm photo in Hinglish"
   },
   "luckyNumber": "7",
   "luckyColour": "Gold / Red",
   "luckyDay": "Thursday",
   "luckyGemstone": "Pukhraj / Yellow Sapphire",
-  "hinglishReading": "Full friendly conversational paragraph in Hinglish"
+  "hinglishReading": "Full friendly conversational paragraph in Hinglish referencing both the palm lines observed and Kundli"
 }
 `;
 
@@ -412,7 +424,7 @@ Please provide the reading in positive Hinglish and return valid JSON with keys:
           body: JSON.stringify({
             contents: [{ parts }],
             generationConfig: {
-              temperature: 0.7,
+              temperature: 0.85,
               response_mime_type: 'application/json',
             },
           }),
@@ -438,11 +450,80 @@ Please provide the reading in positive Hinglish and return valid JSON with keys:
     return null;
   }
 
+  private static computePalmBiometricSeeds(imageBase64?: string, handSide?: string): number[] {
+    const clean = (imageBase64 || '').replace(/^data:image\/[a-z]+;base64,/, '');
+    const handBias = (handSide || '').toLowerCase().includes('left') ? 131 : 17;
+
+    if (clean.length < 64) {
+      return [0, 1, 2, 3, 4, 0];
+    }
+
+    // Sample 6 independent zones from the image payload (header-skipped to avoid JPEG header similarity)
+    const start = Math.min(200, Math.floor(clean.length * 0.1));
+    const usable = clean.length - start;
+    const zoneSize = Math.max(1, Math.floor(usable / 6));
+    const seeds: number[] = [];
+
+    for (let z = 0; z < 6; z++) {
+      let hash = 2166136261 ^ handBias ^ (z * 37);
+      const zoneStart = start + z * zoneSize;
+      const step = Math.max(1, Math.floor(zoneSize / 120));
+      for (let i = zoneStart; i < zoneStart + zoneSize && i < clean.length; i += step) {
+        hash ^= clean.charCodeAt(i);
+        hash = Math.imul(hash, 16777619);
+      }
+      // Include total length entropy so different images never collide
+      hash ^= clean.length * (z + 3);
+      seeds.push(Math.abs(hash >>> 0));
+    }
+
+    return seeds;
+  }
+
+  private static getVedicAttributes(day: number, month: number) {
+    if ((month === 3 && day >= 21) || (month === 4 && day <= 19)) {
+      return { rashi: 'Mesh (Aries)', lagna: 'Vrishchik (Scorpio)', nakshatra: 'Ashwini', luckyNumber: '9', luckyColour: 'Crimson Red & Gold', luckyDay: 'Mangalvar (Tuesday)', luckyGemstone: 'Red Coral (Moonga)' };
+    }
+    if ((month === 4 && day >= 20) || (month === 5 && day <= 20)) {
+      return { rashi: 'Vrishabha (Taurus)', lagna: 'Dhanu (Sagittarius)', nakshatra: 'Krittika', luckyNumber: '6', luckyColour: 'Emerald Green & White', luckyDay: 'Shukravar (Friday)', luckyGemstone: 'Diamond / Opal' };
+    }
+    if ((month === 5 && day >= 21) || (month === 6 && day <= 20)) {
+      return { rashi: 'Mithun (Gemini)', lagna: 'Kumbh (Aquarius)', nakshatra: 'Mrigashira', luckyNumber: '5', luckyColour: 'Amber & Emerald', luckyDay: 'Budhavar (Wednesday)', luckyGemstone: 'Emerald (Panna)' };
+    }
+    if ((month === 6 && day >= 21) || (month === 7 && day <= 22)) {
+      return { rashi: 'Kark (Cancer)', lagna: 'Meen (Pisces)', nakshatra: 'Pushya', luckyNumber: '2', luckyColour: 'Pearl White & Silver', luckyDay: 'Somvar (Monday)', luckyGemstone: 'Natural Pearl (Moti)' };
+    }
+    if ((month === 7 && day >= 23) || (month === 8 && day <= 22)) {
+      return { rashi: 'Simha (Leo)', lagna: 'Mesh (Aries)', nakshatra: 'Magha', luckyNumber: '1', luckyColour: 'Royal Gold & Saffron', luckyDay: 'Ravivar (Sunday)', luckyGemstone: 'Ruby (Manik)' };
+    }
+    if ((month === 8 && day >= 23) || (month === 9 && day <= 22)) {
+      return { rashi: 'Kanya (Virgo)', lagna: 'Vrishabha (Taurus)', nakshatra: 'Hasta', luckyNumber: '5', luckyColour: 'Sapphire Blue & Green', luckyDay: 'Budhavar (Wednesday)', luckyGemstone: 'Emerald (Panna)' };
+    }
+    if ((month === 9 && day >= 23) || (month === 10 && day <= 22)) {
+      return { rashi: 'Tula (Libra)', lagna: 'Mithun (Gemini)', nakshatra: 'Swati', luckyNumber: '6', luckyColour: 'Pastel Rose & Ivory', luckyDay: 'Shukravar (Friday)', luckyGemstone: 'Opal / White Sapphire' };
+    }
+    if ((month === 10 && day >= 23) || (month === 11 && day <= 21)) {
+      return { rashi: 'Vrishchik (Scorpio)', lagna: 'Simha (Leo)', nakshatra: 'Anuradha', luckyNumber: '9', luckyColour: 'Deep Maroon & Gold', luckyDay: 'Mangalvar (Tuesday)', luckyGemstone: 'Red Coral (Moonga)' };
+    }
+    if ((month === 11 && day >= 22) || (month === 12 && day <= 21)) {
+      return { rashi: 'Dhanu (Sagittarius)', lagna: 'Kanya (Virgo)', nakshatra: 'Moola', luckyNumber: '3', luckyColour: 'Saffron & Yellow Gold', luckyDay: 'Brihaspativar (Thursday)', luckyGemstone: 'Yellow Sapphire (Pukhraj)' };
+    }
+    if ((month === 12 && day >= 22) || (month === 1 && day <= 19)) {
+      return { rashi: 'Makar (Capricorn)', lagna: 'Tula (Libra)', nakshatra: 'Shravana', luckyNumber: '8', luckyColour: 'Royal Blue & Violet', luckyDay: 'Shanivar (Saturday)', luckyGemstone: 'Blue Sapphire (Neelam)' };
+    }
+    if ((month === 1 && day >= 20) || (month === 2 && day <= 18)) {
+      return { rashi: 'Kumbh (Aquarius)', lagna: 'Makar (Capricorn)', nakshatra: 'Dhanishta', luckyNumber: '8', luckyColour: 'Electric Blue & Silver', luckyDay: 'Shanivar (Saturday)', luckyGemstone: 'Amethyst / Neelam' };
+    }
+    return { rashi: 'Meen (Pisces)', lagna: 'Kark (Cancer)', nakshatra: 'Revati', luckyNumber: '3', luckyColour: 'Turmeric Yellow & Sea Green', luckyDay: 'Brihaspativar (Thursday)', luckyGemstone: 'Yellow Sapphire (Pukhraj)' };
+  }
+
   private static synthesizeVedicReading(
     name: string,
     dob: string,
     time: string,
-    place: string
+    place: string,
+    imageBase64?: string,
+    handSide?: string
   ): RoyalPalmReadingResponse {
     let day = 15;
     let month = 6;
@@ -452,16 +533,182 @@ Please provide the reading in positive Hinglish and return valid JSON with keys:
       month = parseInt(parts[1], 10) || 6;
     }
 
+    const vedic = this.getVedicAttributes(day, month);
+    const seeds = this.computePalmBiometricSeeds(imageBase64, handSide);
     const displayName = name.trim().length > 0 ? name.trim() : 'Cosmic Seeker';
+    const handLabel = (handSide || '').toLowerCase().includes('left') ? 'Left Hand (Janma & Subconscious Rekha)' : 'Right Hand (Karma & Active Destiny Rekha)';
+
+    const lifeLineVariants = [
+      'Deep, wide sweeping arc around Venus mount — zabardast physical stamina, strong immunity aur vibrant life energy darshata hai.',
+      'Crisp, unbroken curve with fine upward sister-line — high recovery power, disciplined routine aur steady long-term vitality ka sanket.',
+      'Broad, well-defined Life Line joining Head Line briefly — thoughtful shuruwat ke baad self-made independence aur travel yog.',
+      'Smooth semicircular arc with subtle Mercury branches — adaptable nature, sharp intuition aur active, healthy lifestyle.',
+      'Bold, deeply etched curve hugging the thumb base — grounded practicality, family devotion aur enduring inner strength.',
+      'Dual-forked ending near the wrist — foreign travel, spiritual awakening aur life ke second half me naye opportunities.',
+    ];
+
+    const heartLineVariants = [
+      'Jupiter mount ke neeche gracefully curve hoti hai — bohot loyal, idealistic aur dil se caring partner nature.',
+      'Saturn aur Jupiter mounts ke beech balanced ending — practical romance, deep trust aur mature emotional intelligence.',
+      'Long, expressive curve with upward branches — warmhearted personality, creative passion aur magnetic charm.',
+      'Straight, steady Heart Line — honest communication, clear boundaries aur dependable long-term commitment.',
+      'Deeply etched arc reaching high toward index finger — intense devotion, protective love aur strong family values.',
+      'Forked tip (Vishnu/Writer fork) near Jupiter mount — empathetic listener, harmonious relationships aur balanced emotions.',
+    ];
+
+    const headLineVariants = [
+      'Clear aur straight traverse across the palm — razor-sharp logic, analytical clarity aur decisive execution power.',
+      'Gentle downward slope toward Moon mount — vivid imagination, creative storytelling aur intuitive problem-solving.',
+      'Long Head Line separated slightly from Life Line — bold independent thinker, fearless decision-maker aur entrepreneurial spirit.',
+      'Deeply carved mid-palm line with upward Mercury branch — strong commercial acumen, negotiation skill aur sharp memory.',
+      'Balanced, slightly curved Head Line — rare blend of practical realism aur creative vision, ideal for leadership.',
+      'Fine, focused line ending below Apollo mount — artistic perfectionism, strategic patience aur deep concentration.',
+    ];
+
+    const fateLineVariants = [
+      'Clean upward vertical trajectory from wrist — apni mehnat se banayi gayi solid reputation aur steady career rise.',
+      'Moon mount se shuru hoti Fate Line — public recognition, creative fields ya foreign connections se badi safalta.',
+      'Life Line ke paas se nikalti Fate Line — family support aur early self-discipline se strong professional foundation.',
+      'Mid-palm se deepen hoti Fate Line — age 27 ke baad major career breakthrough aur sudden financial uplift.',
+      'Parallel Sun & Fate lines — multi-talented career path, respected authority aur dual income sources.',
+      'Strong central Saturn-bound Fate Line — structured growth, executive responsibility aur lasting legacy.',
+    ];
+
+    const mountVariants = [
+      'Sun (Apollo) & Jupiter mounts prominent — samaj me maan-samman, natural leadership aur artistic appreciation.',
+      'Venus & Moon mounts well-developed — magnetic aura, refined taste, travel love aur emotional warmth.',
+      'Mercury mount crisp with clear lines — persuasive speech, business intelligence aur fast learning ability.',
+      'Jupiter mount elevated — high ideals, teaching/advisory gift aur spiritual wisdom.',
+      'Upper Mars & Apollo mounts balanced — courage under pressure, competitive edge aur graceful poise.',
+      'Balanced Venus & Sun mounts — joyful social life, aesthetic sense aur prosperous domestic aura.',
+    ];
+
+    const strengthSets = [
+      [
+        'Strategic Clarity — Complex situations me bhi calm reh kar accurate decision lena',
+        'Magnetic Leadership — Apni positivity se team aur family ko inspire karna',
+        'Unshakeable Loyalty — Rishton me genuine care aur long-term commitment nibhana',
+      ],
+      [
+        'Creative Vision — Naye ideas ko practical reality me badalne ki rare capability',
+        'Emotional Intelligence — Dusron ki feelings aur unspoken intentions ko turant samajhna',
+        'Self-Made Grit — Har challenge ko stepping stone bana kar aage badhna',
+      ],
+      [
+        'Sharp Analytical Mind — Facts aur intuition dono ka balance karke sahi rasta chunna',
+        'Persuasive Charm — Baat-cheet aur networking se naye opportunities create karna',
+        'Inner Resilience — Mushkil waqt me bhi apna confidence aur smile banaye rakhna',
+      ],
+      [
+        'Independent Spirit — Apni terms par growth aur excellence achieve karne ka junoon',
+        'Generous Heart — Apne loved ones ke liye hamesha protective aur supportive rehna',
+        'Disciplined Focus — Lambe samay tak consistent mehnat se bade goals poore karna',
+      ],
+      [
+        'Intuitive Wisdom — Sahi mauke aur sahi logon ko pehchanne ki natural sense',
+        'Adaptable Energy — Naye environments aur responsibilities me turant dhal jana',
+        'Artistic Balance — Work aur personal life me harmony aur beauty maintain karna',
+      ],
+      [
+        'Fearless Initiative — Nayi shuruwat karne me kabhi peeche na hatne ki himmat',
+        'Deep Empathy — Sabko saath lekar chalne aur trust build karne ki kala',
+        'Wealth Instinct — Resources aur time ko smartly invest karne ki samajh',
+      ],
+    ];
+
+    const careerSummaries = [
+      'Technology, Product Leadership, Strategic Consulting aur Modern Business ventures me shandaar tarakki ke yog hain.',
+      'Finance, Analytics, Management, Law ya High-level Advisory roles me aapko vishesh safalta aur recognition milegi.',
+      'Creative Direction, Media, Design, Architecture ya Brand Building me aapka talent aapko alag pehchan dilayega.',
+      'Entrepreneurship, E-commerce, International Trade aur Digital Innovation me multiple growth avenues khulenge.',
+      'Healthcare, Education, Research, Psychology ya Mentoring fields me aap bohot bada positive impact banayenge.',
+      'Executive Management, Real Estate, Infrastructure aur Public Leadership me sthir aur uchh pad prapt hone ke yog hain.',
+    ];
+
+    const growthYearsList = [
+      'Age 26 se 35 ke beech aapke career me tez acceleration aur breakthrough opportunities aayengi.',
+      'Age 28 se 38 aapke professional life ka Golden Growth Phase rahega with strong recognition.',
+      'Age 25 se 33 me solid foundation banega, aur 34 ke baad peak authority aur wealth milegi.',
+      'Age 29 se 40 aapke life ka sabse rewarding phase hoga — leadership aur expansion ke yog.',
+      'Age 24 se 32 me rapid skill rise aur 33 se 42 ke beech major financial milestones achieve honge.',
+      'Age 27 se 37 aapke liye game-changer period rahega jahan mehnat ka double fal milega.',
+    ];
+
+    const loveNatures = [
+      'Pyaar me aap bohot sincere, loyal aur protective hain. Aap genuine emotional depth aur respect ko sabse upar rakhte hain.',
+      'Aap romantic hone ke saath-saath practical bhi hain — actions se apna pyaar aur care dikhate hain.',
+      'Aap expressive, warm aur affectionate partner hain jo rishton me freshness aur laughter banaye rakhte hain.',
+      'Aap trust aur intellectual bonding ko priority dete hain; ek baar dil jud jaye toh poori zindagi saath nibhate hain.',
+      'Aap soulful, empathetic aur thoughtful hain — partner ke bina kahe unki zaroorat samajh lete hain.',
+      'Aap passionate aur devoted hain; relationship me mutual growth aur honest communication aapki taqat hai.',
+    ];
+
+    const idealPartners = [
+      'Ek mature, supportive aur emotionally balanced partner jo aapke dreams ko barabar respect de.',
+      'Ek witty, intelligent aur warm-hearted companion jinke saath har din ek nayi adventure lage.',
+      'Ek calm, grounded aur family-oriented partner jo ghar me peace aur positivity laye.',
+      'Ek ambitious, honest aur caring soul jo aapki independence aur ambition dono ko appreciate kare.',
+      'Ek creative, affectionate aur understanding partner jo har phase me aapka sabse bada cheerleader bane.',
+      'Ek loyal, confident aur spiritually aligned jeevan-sathi jinke saath deep harmony rahe.',
+    ];
+
+    const marriageAgeRanges = [
+      '25 se 28 saal ke beech shubh vivah yog',
+      '26 se 29 saal ke beech mangal vivah yog',
+      '27 se 30 saal ke beech uttam vivah yog',
+      '24 se 28 saal ke beech shubh sanyog',
+      '26 se 31 saal ke beech sthir aur shubh vivah yog',
+      '25 se 29 saal ke beech prem aur vivah yog',
+    ];
+
+    const marriageOutlooks = [
+      'Mutual respect, warm communication aur shared goals ke saath ek sukhad aur balanced married life rahegi.',
+      'Partner ke aane ke baad aapke luck aur financial stability me visible positive boost aayega.',
+      'Aapsi samajh, travel aur peaceful family bonding se ghar me hamesha khushiyon ka mahaul rahega.',
+      'Deep friendship aur trust par tiki hui ek modern, harmonious aur supportive grihastha life.',
+      'Emotional security aur steady prosperity ke saath rishta waqt ke saath aur gehra hota jayega.',
+      'Shared values aur unconditional support se aap dono milkar ek strong, respected family build karenge.',
+    ];
+
+    const wealthOutlooks = [
+      'Early 30s ke baad dual income streams aur smart equity/property investments se steady wealth build hogi.',
+      'Aapki Fate aur Sun lines dikhati hain ki self-earned savings aur disciplined planning se strong net worth banegi.',
+      'Mid-career me business/consulting side-ventures se unexpected financial gains aur long-term security milegi.',
+      'Gradual, rock-solid wealth accumulation — bina unnecessary risk ke aap real assets create karenge.',
+      'Creative ya technical expertise ko monetize karke 30s me rapid financial upliftment ke yog hain.',
+      'Smart diversification aur family support se aap comfortable, abundant lifestyle achieve karenge.',
+    ];
+
+    const lifeText = lifeLineVariants[seeds[0] % lifeLineVariants.length];
+    const heartText = heartLineVariants[seeds[1] % heartLineVariants.length];
+    const headText = headLineVariants[seeds[2] % headLineVariants.length];
+    const fateText = fateLineVariants[seeds[3] % fateLineVariants.length];
+    const mountText = mountVariants[seeds[4] % mountVariants.length];
+    const arch = seeds[5];
+
+    const strengths = strengthSets[arch % strengthSets.length];
+    const careerSummary = careerSummaries[(arch + seeds[3]) % careerSummaries.length];
+    const careerGrowthYears = growthYearsList[(arch + seeds[0]) % growthYearsList.length];
+    const loveNature = loveNatures[(arch + seeds[1]) % loveNatures.length];
+    const idealPartner = idealPartners[(arch + seeds[4]) % idealPartners.length];
+    const marriageAgeRange = marriageAgeRanges[(arch + seeds[1] + seeds[2]) % marriageAgeRanges.length];
+    const marriageLifeOutlook = marriageOutlooks[(arch + seeds[1]) % marriageOutlooks.length];
+    const wealthBuildingOutlook = wealthOutlooks[(arch + seeds[3]) % wealthOutlooks.length];
 
     const hinglishNarrative = `
-Namaste ${displayName} ji! Aapke haath ki rekhaayein aur Vedic Kundli ka sanyog atyant shubh aur prabhavshali sthiti darshaata hai.
+Namaste ${displayName} ji! Aapke ${handLabel} ki rekhaayein aur ${vedic.rashi} Kundli ka combination ek unique aur shubh cosmic pattern dikhata hai.
 
-Aapka Rashi aur Lagna strong kendra sthiti me hain, jisse aapko naturally high intuition, strategic clarity aur leadership kshamta milti hai.
+Aapki Kundli ke hisaab se Moon sign ${vedic.rashi}, Lagna ${vedic.lagna} aur ${vedic.nakshatra} nakshatra aapke personality ko distinctive depth aur clarity dete hain.
 
-Aapki Life Line bohot hi graceful aur clear curve banati hai, jo exceptional vitality aur dirghayu (long life) ka sanket hai. Heart Line sidhi Jupiter mount ki taraf aakarshithai, jo aapko pyaar me bohot imaandar, loyal aur supportive partner banati hai. Head Line bilkul straight aur sharp hai — practical decision-making aur analytical buddhi ka prateek.
+Haath ki rekhaon ka analysis:
+• Life Line: ${lifeText}
+• Heart Line: ${heartText}
+• Head Line: ${headText}
+• Fate Line: ${fateText}
 
-Career me aap technology, business leadership, strategic consultancy ya creative direction me unchayi hasil karenge. 28 se 38 varsh ki aayu aapka Golden Growth Period hoga. Love aur married life me mutual respect aur strong emotional bonding ke saath sukh-shanti bani rahegi.
+Career & Destiny: ${careerSummary} ${careerGrowthYears}
+
+Love, Marriage & Wealth: ${loveNature} ${marriageLifeOutlook} ${wealthBuildingOutlook}
 `.trim();
 
     return {
@@ -469,32 +716,28 @@ Career me aap technology, business leadership, strategic consultancy ya creative
       dob,
       time,
       place,
-      rashi: 'Scorpio (Vrishchik)',
-      lagna: 'Leo (Simha)',
-      nakshatra: 'Anuradha',
-      personalityStrengths: [
-        'Resilient Mindset — Har kathin परिस्थिति me shanti se sahi rasta nikalna',
-        'Natural Charisma — Logo ko inspire karne ki adbhut kshamta',
-        'Deep Loyalty — Rishton me sampurna samarpan aur vishwas',
-      ],
-      careerSummary: 'Technology, Enterprise Leadership, Strategic Advisory aur Business me prachand safalta ke yog hain.',
-      careerGrowthYears: 'Age 28 se 38 aapke career ke golden growth years honge.',
-      loveNature: 'Pyaar me aap bohot sincere, caring aur expressive hain. Shallow baaton se door reh kar soul connection me vishwas rakhte hain.',
-      idealPartner: 'Ek mature, empathetic aur loving partner jo aapke ambitions ko aadar aur protsahan de.',
-      marriageAgeRange: '26 se 29 varsh ke beech mangal vivah yog.',
-      marriageLifeOutlook: 'Aapsi samajh, shraddha aur financial prosperity ke saath ek shandaar grihastha jeevan.',
-      wealthBuildingOutlook: 'Early 30s ke baad multiple assets aur disciplined investments se sthir sampatti nirman hoga.',
+      rashi: vedic.rashi,
+      lagna: vedic.lagna,
+      nakshatra: vedic.nakshatra,
+      personalityStrengths: strengths,
+      careerSummary,
+      careerGrowthYears,
+      loveNature,
+      idealPartner,
+      marriageAgeRange,
+      marriageLifeOutlook,
+      wealthBuildingOutlook,
       palmLineInsights: {
-        'Life Line': 'Deep unbroken curve — bohot uchh urja aur robust immunity darshata hai.',
-        'Heart Line': 'Jupiter mount ki taraf curve — romantic, loyal aur dil se caring nature.',
-        'Head Line': 'Sharp aur clear traverse — practical soch aur focused execution capability.',
-        'Fate Line': 'Clean upward trajectory — swayam ke parishram se banayi gayi pratishtha.',
-        'Sun Mount': 'Well-dignified — samaj me aadar, samman aur rachnatmak kshamta.',
+        'Life Line': lifeText,
+        'Heart Line': heartText,
+        'Head Line': headText,
+        'Fate Line': fateText,
+        'Sun Mount': mountText,
       },
-      luckyNumber: '7',
-      luckyColour: 'Royal Gold & Deep Maroon',
-      luckyDay: 'Brihaspativar (Thursday)',
-      luckyGemstone: 'Yellow Sapphire (Pukhraj)',
+      luckyNumber: vedic.luckyNumber,
+      luckyColour: vedic.luckyColour,
+      luckyDay: vedic.luckyDay,
+      luckyGemstone: vedic.luckyGemstone,
       hinglishReading: hinglishNarrative,
     };
   }

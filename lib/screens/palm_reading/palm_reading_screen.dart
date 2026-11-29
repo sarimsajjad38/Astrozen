@@ -19,6 +19,7 @@ class PalmReadingScreen extends StatefulWidget {
 class _PalmReadingScreenState extends State<PalmReadingScreen>
     with TickerProviderStateMixin {
   File? _palmImage;
+  String _handSide = 'Right Hand';
   bool _isAnalyzing = false;
   late AnimationController _scanController;
   late Animation<double> _scanAnim;
@@ -69,9 +70,9 @@ class _PalmReadingScreenState extends State<PalmReadingScreen>
     final picker = ImagePicker();
     final img = await picker.pickImage(
       source: source,
-      maxWidth: 1080,
-      maxHeight: 1920,
-      imageQuality: 80,
+      maxWidth: 800,
+      maxHeight: 1066,
+      imageQuality: 75,
     );
     if (img != null) {
       setState(() => _palmImage = File(img.path));
@@ -95,6 +96,7 @@ class _PalmReadingScreenState extends State<PalmReadingScreen>
         time: _timeCtrl.text.trim().isEmpty ? '12:30 PM' : _timeCtrl.text.trim(),
         place: _placeCtrl.text.trim().isEmpty ? 'India' : _placeCtrl.text.trim(),
         palmImage: _palmImage,
+        handSide: _handSide,
       );
 
       if (mounted) {
@@ -258,7 +260,7 @@ class _PalmReadingScreenState extends State<PalmReadingScreen>
                               ),
                               const SizedBox(height: 14),
                               Text(
-                                'Capture Right Palm Photo',
+                                'Capture $_handSide Palm Photo',
                                 style: GoogleFonts.outfit(
                                   fontSize: 15,
                                   fontWeight: FontWeight.w700,
@@ -267,14 +269,68 @@ class _PalmReadingScreenState extends State<PalmReadingScreen>
                               ),
                               const SizedBox(height: 4),
                               Text(
-                                'Align right hand under clear light\nwith fingers naturally spread',
+                                'Align ${_handSide.toLowerCase()} under clear light\nwith fingers naturally spread',
                                 textAlign: TextAlign.center,
                                 style: GoogleFonts.outfit(fontSize: 12, color: AppTheme.textMuted),
                               ),
                             ],
                           ),
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 12),
+
+                  // Hand Side Selector (Right Hand vs Left Hand)
+                  Row(
+                    children: [
+                      for (final side in ['Right Hand', 'Left Hand']) ...[
+                        if (side == 'Left Hand') const SizedBox(width: 10),
+                        Expanded(
+                          child: GestureDetector(
+                            onTap: () => setState(() => _handSide = side),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(vertical: 10),
+                              decoration: BoxDecoration(
+                                color: _handSide == side
+                                    ? AppTheme.starGold.withValues(alpha: 0.16)
+                                    : AppTheme.cardBg,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                  color: _handSide == side
+                                      ? AppTheme.starGold
+                                      : AppTheme.divider,
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(
+                                    Icons.back_hand_outlined,
+                                    size: 15,
+                                    color: _handSide == side
+                                        ? AppTheme.starGold
+                                        : AppTheme.textMuted,
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    side,
+                                    style: GoogleFonts.outfit(
+                                      fontSize: 12.5,
+                                      fontWeight: _handSide == side
+                                          ? FontWeight.w700
+                                          : FontWeight.w500,
+                                      color: _handSide == side
+                                          ? AppTheme.starGold
+                                          : AppTheme.textSecondary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 12),
 
                   // Image Picker Buttons
                   Row(

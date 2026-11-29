@@ -222,13 +222,14 @@ export async function buildServer() {
   // ── Gemini AI Services ──────────────────────────────────────────────────────
   server.post('/api/v1/ai/palm-reading', async (req, reply) => {
     const body = (req.body as any) || {};
-    const { name, dob, time, place, imageBase64 } = body;
+    const { name, dob, time, place, imageBase64, handSide } = body;
     const reading = await AiAstrologyService.generateRoyalReading({
       name: name || 'Cosmic Seeker',
       dob: dob || '15/06/1995',
       time: time || '12:00 PM',
       place: place || 'New Delhi, India',
       imageBase64,
+      handSide: handSide || 'Right Hand',
     });
     return reply.send({ success: true, data: reading });
   });
