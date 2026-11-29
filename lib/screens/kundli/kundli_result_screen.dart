@@ -106,13 +106,13 @@ class _KundliResultScreenState extends State<KundliResultScreen>
                     scrollDirection: Axis.horizontal,
                     child: Row(
                       children: [
-                        _Pill('Lagna', d['lagna'] as String? ?? '—', AppTheme.royalPurple),
+                        _Pill('Lagna', (d['lagna'] ?? '—').toString(), AppTheme.royalPurple),
                         const SizedBox(width: 8),
-                        _Pill('Moon Sign', d['moonSign'] as String? ?? '—', AppTheme.celestialTeal),
+                        _Pill('Moon Sign', (d['moonSign'] ?? d['rashi'] ?? '—').toString(), AppTheme.celestialTeal),
                         const SizedBox(width: 8),
-                        _Pill('Nakshatra', d['nakshatra'] as String? ?? '—', AppTheme.roseGold),
+                        _Pill('Nakshatra', (d['nakshatra'] ?? '—').toString(), AppTheme.roseGold),
                         const SizedBox(width: 8),
-                        _Pill('Dasha', d['currentDasha'] as String? ?? '—', AppTheme.successGreen),
+                        _Pill('Dasha', _extractDasha(d['currentDasha'] ?? d['currentDashaStr']), AppTheme.successGreen),
                       ],
                     ),
                   ),
@@ -159,6 +159,21 @@ class _KundliResultScreenState extends State<KundliResultScreen>
   }
 }
 
+String _extractDasha(dynamic dasha) {
+  if (dasha == null) return '—';
+  if (dasha is String) return dasha;
+  if (dasha is Map) {
+    final maha = dasha['mahadasha'] ?? dasha['currentMahadasha'] ?? '';
+    final antar = dasha['antardasha'] ?? dasha['currentAntardasha'] ?? '';
+    if (maha.toString().isNotEmpty && antar.toString().isNotEmpty) {
+      return '${maha.toString().replaceAll("Mahadasha", "").trim()} / ${antar.toString().replaceAll("Antardasha", "").trim()}';
+    }
+    if (maha.toString().isNotEmpty) return maha.toString();
+    return dasha.values.first?.toString() ?? '—';
+  }
+  return dasha.toString();
+}
+
 class _ChartView extends StatelessWidget {
   final Map<String, dynamic> data;
   const _ChartView({required this.data});
@@ -183,9 +198,9 @@ class _ChartView extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceAround,
             children: [
-              _StatBadge('Ascendant', data['lagna'] as String? ?? '—', Icons.wb_sunny_rounded),
-              _StatBadge('Moon Sign', data['moonSign'] as String? ?? '—', Icons.nightlight_round),
-              _StatBadge('Sun Sign', data['sunSign'] as String? ?? '—', Icons.flare_rounded),
+              _StatBadge('Ascendant', (data['lagna'] ?? '—').toString(), Icons.wb_sunny_rounded),
+              _StatBadge('Moon Sign', (data['moonSign'] ?? data['rashi'] ?? '—').toString(), Icons.nightlight_round),
+              _StatBadge('Sun Sign', (data['sunSign'] ?? '—').toString(), Icons.flare_rounded),
             ],
           ),
         ],
@@ -245,12 +260,22 @@ class _PlanetsView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final planets = (data['planetPositions'] as List?) ?? [];
+    final rawPlanets = data['planetPositions'] ?? data['planets'] ?? [];
+    final List<dynamic> planets = rawPlanets is List ? rawPlanets : [];
     return ListView.builder(
       padding: const EdgeInsets.all(20),
       itemCount: planets.length,
       itemBuilder: (context, i) {
-        final p = planets[i] as Map;
+        final p = planets[i] is Map ? (planets[i] as Map) : {};
+        final planetName = (p['planet'] ?? p['name'] ?? 'Planet').toString();
+        final signName = (p['sign'] ?? 'Aries').toString();
+        final houseNum = (p['house'] ?? 1).toString();
+        final degreeStr = (p['degree'] ??
+            '${(p['degreeInSign'] ?? p['longitude'] ?? 0.0) is num ? (p['degreeInSign'] ?? p['longitude'] ?? 0.0).toStringAsFixed(1) : 0}°').toString();
+        final isRetro = p['isRetrograde'] == true;
+        final statusStr = (p['status'] ?? (isRetro ? 'Retrograde' : 'Direct')).toString();
+        final prefix = planetName.length >= 2 ? planetName.substring(0, 2) : planetName;
+
         return Container(
           margin: const EdgeInsets.only(bottom: 10),
           padding: const EdgeInsets.all(14),
@@ -266,7 +291,7 @@ class _PlanetsView extends StatelessWidget {
                 ),
                 child: Center(
                   child: Text(
-                    p['planet'].toString().substring(0, 2),
+                    prefix,
                     style: GoogleFonts.outfit(
                       fontWeight: FontWeight.w700,
                       color: AppTheme.starGold,
@@ -280,7 +305,7 @@ class _PlanetsView extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      p['planet'] as String,
+                      planetName,
                       style: GoogleFonts.outfit(
                         fontSize: 15,
                         fontWeight: FontWeight.w700,
@@ -288,7 +313,7 @@ class _PlanetsView extends StatelessWidget {
                       ),
                     ),
                     Text(
-                      '${p['sign']} · House ${p['house']}',
+                      '$signName · House $houseNum',
                       style: GoogleFonts.outfit(fontSize: 12, color: AppTheme.textSecondary),
                     ),
                   ],
@@ -298,14 +323,14 @@ class _PlanetsView extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   Text(
-                    p['degree'] as String,
+                    degreeStr,
                     style: GoogleFonts.outfit(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
                   ),
                   Text(
-                    p['status'] as String,
+                    statusStr,
                     style: GoogleFonts.outfit(
                       fontSize: 11,
-                      color: p['status'] == 'Exalted' || p['status'] == 'Own Sign'
+                      color: statusStr == 'Exalted' || statusStr == 'Own Sign'
                           ? AppTheme.successGreen
                           : AppTheme.starGold,
                     ),
@@ -326,51 +351,67 @@ class _YogasView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final yogas = (data['yogas'] as List?) ?? [];
+    final rawYogas = data['yogas'] ?? [];
+    final List<dynamic> yogas = rawYogas is List ? rawYogas : [];
+    if (yogas.isEmpty) {
+      return Center(
+        child: Text(
+          'No malefic yogas detected. Favorable cosmic alignment.',
+          style: GoogleFonts.outfit(color: AppTheme.textMuted),
+        ),
+      );
+    }
     return ListView.builder(
       padding: const EdgeInsets.all(20),
       itemCount: yogas.length,
       itemBuilder: (context, i) {
-        final y = yogas[i] as Map;
+        final y = yogas[i] is Map ? (yogas[i] as Map) : {};
+        final yogaName = (y['name'] ?? 'Auspicious Yoga').toString();
+        final strengthStr = (y['strength'] ?? 'Benefic').toString();
+        final descStr = (y['description'] ?? 'Favorable planetary alignment.').toString();
+
         return Container(
           margin: const EdgeInsets.only(bottom: 12),
           padding: const EdgeInsets.all(16),
           decoration: AppTheme.glassCard,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    y['name'] as String,
-                    style: GoogleFonts.outfit(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                      color: AppTheme.starGold,
-                    ),
-                  ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: AppTheme.successGreen.withValues(alpha: 0.15),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Text(
-                      y['strength'] as String,
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      yogaName,
                       style: GoogleFonts.outfit(
-                        fontSize: 11,
-                        color: AppTheme.successGreen,
-                        fontWeight: FontWeight.w600,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        color: AppTheme.starGold,
                       ),
                     ),
-                  ),
-                ],
+                    const SizedBox(height: 6),
+                    Text(
+                      descStr,
+                      style: GoogleFonts.outfit(fontSize: 13, color: AppTheme.textSecondary, height: 1.5),
+                    ),
+                  ],
+                ),
               ),
-              const SizedBox(height: 8),
-              Text(
-                y['description'] as String,
-                style: GoogleFonts.outfit(fontSize: 13, color: AppTheme.textSecondary, height: 1.5),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: AppTheme.successGreen.withValues(alpha: 0.15),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  strengthStr,
+                  style: GoogleFonts.outfit(
+                    fontSize: 11,
+                    color: AppTheme.successGreen,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
               ),
             ],
           ),

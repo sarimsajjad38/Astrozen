@@ -173,7 +173,7 @@ class _KundliMatchingScreenState extends State<KundliMatchingScreen> {
                             textBaseline: TextBaseline.alphabetic,
                             children: [
                               Text(
-                                '${_matchResult!['totalGunas']}',
+                                '${_matchResult!['totalGunas'] ?? _matchResult!['totalScore'] ?? 0}',
                                 style: GoogleFonts.outfit(
                                   fontSize: 42,
                                   fontWeight: FontWeight.w800,
@@ -181,7 +181,7 @@ class _KundliMatchingScreenState extends State<KundliMatchingScreen> {
                                 ),
                               ),
                               Text(
-                                ' / 36',
+                                ' / ${_matchResult!['maxGunas'] ?? _matchResult!['maxScore'] ?? 36}',
                                 style: GoogleFonts.outfit(
                                   fontSize: 20,
                                   fontWeight: FontWeight.w600,
@@ -199,7 +199,7 @@ class _KundliMatchingScreenState extends State<KundliMatchingScreen> {
                               border: Border.all(color: AppTheme.starGold.withValues(alpha: 0.4)),
                             ),
                             child: Text(
-                              _matchResult!['verdict'] as String,
+                              (_matchResult!['verdict'] ?? 'Compatibility Calculated').toString(),
                               style: GoogleFonts.outfit(
                                 fontSize: 13,
                                 fontWeight: FontWeight.w700,
@@ -209,7 +209,10 @@ class _KundliMatchingScreenState extends State<KundliMatchingScreen> {
                           ),
                           const SizedBox(height: 12),
                           Text(
-                            _matchResult!['description'] as String,
+                            (_matchResult!['description'] ??
+                                (_matchResult!['verdict'] != null
+                                    ? 'Vedic Ashtakoot compatibility analysis. ${_matchResult!['verdict']}.'
+                                    : 'Detailed compatibility breakdown across all 8 Vedic Kootas.')).toString(),
                             textAlign: TextAlign.center,
                             style: GoogleFonts.outfit(fontSize: 13, color: AppTheme.textPrimary, height: 1.5),
                           ),
@@ -229,32 +232,38 @@ class _KundliMatchingScreenState extends State<KundliMatchingScreen> {
                     ),
                     const SizedBox(height: 10),
 
-                    ...(_matchResult!['breakdown'] as List).map((koot) => Container(
-                      margin: const EdgeInsets.only(bottom: 8),
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                      decoration: AppTheme.glassCard,
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Expanded(
-                            child: Text(
-                              koot['name'] as String,
-                              style: GoogleFonts.outfit(fontSize: 13, color: AppTheme.textSecondary),
+                    ...((_matchResult!['breakdown'] as List?) ?? []).map((koot) {
+                      final kootMap = koot is Map ? koot : {};
+                      final name = (kootMap['name'] ?? kootMap['koot'] ?? '').toString();
+                      final obtained = kootMap['obtained'] ?? kootMap['score'] ?? 0;
+                      final max = kootMap['max'] ?? kootMap['maxScore'] ?? 0;
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                        decoration: AppTheme.glassCard,
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Expanded(
+                              child: Text(
+                                name,
+                                style: GoogleFonts.outfit(fontSize: 13, color: AppTheme.textSecondary),
+                              ),
                             ),
-                          ),
-                          Text(
-                            '${koot['obtained']} / ${koot['max']}',
-                            style: GoogleFonts.outfit(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w700,
-                              color: koot['obtained'] == koot['max']
-                                  ? AppTheme.successGreen
-                                  : AppTheme.starGold,
+                            Text(
+                              '$obtained / $max',
+                              style: GoogleFonts.outfit(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                                color: obtained == max
+                                    ? AppTheme.successGreen
+                                    : AppTheme.starGold,
+                              ),
                             ),
-                          ),
-                        ],
-                      ),
-                    )),
+                          ],
+                        ),
+                      );
+                    }),
                     const SizedBox(height: 30),
                   ],
                 ],
