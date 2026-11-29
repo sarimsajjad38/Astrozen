@@ -19,16 +19,16 @@
     "@fastify/websocket": "^11.0.2",
     "@google/generative-ai": "^0.24.0",
     "@prisma/client": "^6.4.1",
+    "@types/node": "^22.13.9",
     "dotenv": "^16.4.7",
     "fastify": "^5.2.1",
     "googleapis": "^146.0.0",
     "pino-pretty": "^13.0.0",
+    "typescript": "^5.7.3",
     "zod": "^3.24.2"
   },
   "devDependencies": {
-    "@types/node": "^22.13.9",
     "prisma": "^6.4.1",
-    "tsx": "^4.19.3",
-    "typescript": "^5.7.3"
+    "tsx": "^4.19.3"
   }
 }
