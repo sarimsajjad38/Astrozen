@@ -246,6 +246,7 @@ class _HoroscopeRegistrationScreenState
     );
 
     return Scaffold(
+      resizeToAvoidBottomInset: true,
       body: Stack(
         children: [
           const StarBackground(),
@@ -532,11 +533,23 @@ class _HoroscopeRegistrationScreenState
                             });
                           },
                         ),
-                        Text(
-                          'I don\'t know exact birth time (Uses 12:00 PM Vedic standard)',
-                          style: GoogleFonts.outfit(
-                            fontSize: 11,
-                            color: AppTheme.textMuted,
+                        Expanded(
+                          child: GestureDetector(
+                            onTap: () {
+                              setState(() {
+                                _unknownBirthTime = !_unknownBirthTime;
+                                _tobCtrl.text = _unknownBirthTime
+                                    ? '12:00 PM (Noon default)'
+                                    : '12:00 PM';
+                              });
+                            },
+                            child: Text(
+                              'I don\'t know exact birth time (Uses 12:00 PM Vedic standard)',
+                              style: GoogleFonts.outfit(
+                                fontSize: 11,
+                                color: AppTheme.textMuted,
+                              ),
+                            ),
                           ),
                         ),
                       ],
@@ -605,8 +618,11 @@ class _HoroscopeRegistrationScreenState
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        _buildLabel('Horoscope Zodiac Sign (Rashi)', Icons.auto_awesome_rounded),
-                        if (_selectedDate != null)
+                        Flexible(
+                          child: _buildLabel('Horoscope Zodiac Sign (Rashi)', Icons.auto_awesome_rounded),
+                        ),
+                        if (_selectedDate != null) ...[
+                          const SizedBox(width: 8),
                           Container(
                             padding: const EdgeInsets.symmetric(
                               horizontal: 8,
@@ -625,6 +641,7 @@ class _HoroscopeRegistrationScreenState
                               ),
                             ),
                           ),
+                        ],
                       ],
                     ),
                     const SizedBox(height: 8),
@@ -735,13 +752,16 @@ class _HoroscopeRegistrationScreenState
                                 children: [
                                   const Icon(Icons.stars_rounded, size: 20),
                                   const SizedBox(width: 8),
-                                  Text(
-                                    widget.isEdit
-                                        ? 'Save & Update Horoscope'
-                                        : 'Activate Daily Gemini Horoscope ✨',
-                                    style: GoogleFonts.outfit(
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w700,
+                                  Flexible(
+                                    child: Text(
+                                      widget.isEdit
+                                          ? 'Save & Update Horoscope'
+                                          : 'Activate Daily Gemini Horoscope ✨',
+                                      overflow: TextOverflow.ellipsis,
+                                      style: GoogleFonts.outfit(
+                                        fontSize: 14.5,
+                                        fontWeight: FontWeight.w700,
+                                      ),
                                     ),
                                   ),
                                 ],
@@ -761,15 +781,19 @@ class _HoroscopeRegistrationScreenState
 
   Widget _buildLabel(String text, IconData icon) {
     return Row(
+      mainAxisSize: MainAxisSize.min,
       children: [
         Icon(icon, size: 16, color: AppTheme.starGold),
         const SizedBox(width: 6),
-        Text(
-          text,
-          style: GoogleFonts.outfit(
-            fontSize: 13,
-            fontWeight: FontWeight.w600,
-            color: AppTheme.textPrimary,
+        Flexible(
+          child: Text(
+            text,
+            overflow: TextOverflow.ellipsis,
+            style: GoogleFonts.outfit(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: AppTheme.textPrimary,
+            ),
           ),
         ),
       ],
