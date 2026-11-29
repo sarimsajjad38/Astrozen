@@ -14,13 +14,14 @@ class AstrozenApiService {
   // Cloud & local development addresses:
   // - defaultCloudUrl: Production 24/7 Render cloud deployment
   // - 127.0.0.1:4000: Local development via ADB reverse over USB
-  static const String defaultCloudUrl = 'https://astrozen-backend.onrender.com';
+  static const String defaultCloudUrl = 'https://astrozen-backend-14aw.onrender.com';
 
   static Future<String> getBaseUrl() async {
     final prefs = await SharedPreferences.getInstance();
     final custom = prefs.getString('api_base_url');
     if (custom != null && custom.isNotEmpty) return custom;
-    return 'http://127.0.0.1:4000';
+    // Default to live cloud backend so the mobile app works worldwide on Wi-Fi / Cellular
+    return defaultCloudUrl;
   }
 
   static Future<void> setBaseUrl(String url) async {
