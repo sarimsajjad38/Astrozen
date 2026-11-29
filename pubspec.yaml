@@ -57,6 +57,9 @@ dependencies:
   # Audio & Voice Consultation (Path B AI Astrologer)
   flutter_tts: ^4.2.2
 
+  # Google Play In-App Billing (Google Play Balance & Subscriptions)
+  in_app_purchase: ^3.2.0
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
