@@ -1,6 +1,8 @@
 node_modules
 dist
 .env
+.env.*
 *.log
-test-probe.mjs
+npm-debug.log*
 .git
+.gitignore

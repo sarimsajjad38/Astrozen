@@ -59,7 +59,7 @@ class VedicAstronomyEngine {
     final int moonSignIndex = (moonLong / 30).floor() % 12;
 
     // Nakshatra calculation (360 degrees / 27 nakshatras = 13°20' each = 13.3333°)
-    final double nakshatraSpan = 360.0 / 27.0;
+    const double nakshatraSpan = 360.0 / 27.0;
     final int nakshatraIndex = (moonLong / nakshatraSpan).floor() % 27;
     final String nakshatraName = nakshatras[nakshatraIndex];
     final String nakshatraLord = nakshatraLords[nakshatraIndex];
@@ -233,7 +233,7 @@ class VedicAstronomyEngine {
     gmst = (gmst % 360.0 + 360.0) % 360.0;
     final double lmst = (gmst + lon) % 360.0;
     final double ramc = lmst * (math.pi / 180.0);
-    final double eps = 23.4392911 * (math.pi / 180.0);
+    const double eps = 23.4392911 * (math.pi / 180.0);
     final double asc = math.atan2(math.cos(ramc), -(math.sin(ramc) * math.cos(eps) + math.tan(lat * math.pi / 180.0) * math.sin(eps)));
     final double ascDeg = (asc * 180.0 / math.pi + 360.0) % 360.0;
     return (ascDeg - 24.1 + 360.0) % 360.0;

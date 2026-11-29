@@ -158,9 +158,9 @@ class _AuthScreenState extends State<AuthScreen> with TickerProviderStateMixin {
                   TextField(
                     controller: _nameController,
                     style: GoogleFonts.outfit(color: AppTheme.textPrimary),
-                    decoration: InputDecoration(
+                    decoration: const InputDecoration(
                       hintText: 'e.g. Sarin Sajjad',
-                      prefixIcon: const Icon(Icons.person_outline_rounded, color: AppTheme.starGold, size: 20),
+                      prefixIcon: Icon(Icons.person_outline_rounded, color: AppTheme.starGold, size: 20),
                     ),
                   ),
                   const SizedBox(height: 20),

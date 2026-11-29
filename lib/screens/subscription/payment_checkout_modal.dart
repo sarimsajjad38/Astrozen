@@ -252,7 +252,7 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
               const Divider(color: AppTheme.divider, height: 16),
               _ReceiptRow('Amount Paid', '₹${widget.plan['price']} (Incl. GST)'),
               const Divider(color: AppTheme.divider, height: 16),
-              _ReceiptRow('Status', 'Active'),
+              const _ReceiptRow('Status', 'Active'),
             ],
           ),
         ),

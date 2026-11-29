@@ -185,9 +185,9 @@ class _ExpertChatScreenState extends State<ExpertChatScreen> {
                 // ── Top Header ──────────────────────────────────────
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                  decoration: BoxDecoration(
+                  decoration: const BoxDecoration(
                     color: AppTheme.cardBg,
-                    border: const Border(bottom: BorderSide(color: AppTheme.divider, width: 0.5)),
+                    border: Border(bottom: BorderSide(color: AppTheme.divider, width: 0.5)),
                   ),
                   child: Row(
                     children: [
@@ -299,7 +299,7 @@ class _ExpertChatScreenState extends State<ExpertChatScreen> {
                                 decoration: BoxDecoration(
                                   gradient: isUser
                                       ? AppTheme.purpleGradient
-                                      : LinearGradient(
+                                      : const LinearGradient(
                                           colors: [
                                             AppTheme.cardBgLight,
                                             AppTheme.cardBg,
@@ -399,9 +399,9 @@ class _ExpertChatScreenState extends State<ExpertChatScreen> {
                 // ── Input Bar ───────────────────────────────────────
                 Container(
                   padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
+                  decoration: const BoxDecoration(
                     color: AppTheme.cardBg,
-                    border: const Border(top: BorderSide(color: AppTheme.divider, width: 0.5)),
+                    border: Border(top: BorderSide(color: AppTheme.divider, width: 0.5)),
                   ),
                   child: Row(
                     children: [

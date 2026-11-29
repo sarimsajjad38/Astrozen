@@ -32,7 +32,7 @@ class _HoroscopeScreenState extends State<HoroscopeScreen>
 
   @override
   Widget build(BuildContext context) {
-    final signs = AppConstants.zodiacSigns;
+    const signs = AppConstants.zodiacSigns;
 
     return Scaffold(
       backgroundColor: Colors.transparent,

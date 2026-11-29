@@ -140,11 +140,13 @@ export async function buildServer() {
       dailyHoroscopeAlert: body.dailyHoroscopeAlert,
       rahuKaalAlert: body.rahuKaalAlert,
     });
-    return reply.send({ success: true, settings: {
-      notificationsEnabled: updated.notificationsEnabled,
-      dailyHoroscopeAlert: updated.dailyHoroscopeAlert,
-      rahuKaalAlert: updated.rahuKaalAlert,
-    } });
+    return reply.send({
+      success: true, settings: {
+        notificationsEnabled: updated.notificationsEnabled,
+        dailyHoroscopeAlert: updated.dailyHoroscopeAlert,
+        rahuKaalAlert: updated.rahuKaalAlert,
+      }
+    });
   });
 
   server.post('/api/v1/notifications/test-horoscope', { preHandler: [server.authenticate] }, async (req, reply) => {

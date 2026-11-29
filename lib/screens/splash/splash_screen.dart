@@ -202,9 +202,9 @@ class _SplashScreenState extends State<SplashScreen>
                         width: 140,
                         child: ClipRRect(
                           borderRadius: BorderRadius.circular(4),
-                          child: LinearProgressIndicator(
+                          child: const LinearProgressIndicator(
                             backgroundColor: AppTheme.cardBgLight,
-                            valueColor: const AlwaysStoppedAnimation(AppTheme.starGold),
+                            valueColor: AlwaysStoppedAnimation(AppTheme.starGold),
                             minHeight: 2,
                           ),
                         ),

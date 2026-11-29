@@ -11,9 +11,11 @@ class AstrozenApiService {
   static final Map<String, Map<String, dynamic>> _matchingCache = {};
   static final Map<String, Map<String, dynamic>> _geminiHoroscopeCache = {};
 
-  // Default development addresses:
-  // - 10.0.2.2 for Android Emulator
-  // - 127.0.0.1 for Desktop/iOS Simulator / Physical Device via adb reverse
+  // Cloud & local development addresses:
+  // - defaultCloudUrl: Production 24/7 Render cloud deployment
+  // - 127.0.0.1:4000: Local development via ADB reverse over USB
+  static const String defaultCloudUrl = 'https://astrozen-backend.onrender.com';
+
   static Future<String> getBaseUrl() async {
     final prefs = await SharedPreferences.getInstance();
     final custom = prefs.getString('api_base_url');

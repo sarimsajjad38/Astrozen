@@ -54,7 +54,7 @@ class _VastuScreenState extends State<VastuScreen>
 
   @override
   Widget build(BuildContext context) {
-    final dirs = AppConstants.vastuDirections;
+    const dirs = AppConstants.vastuDirections;
     return Scaffold(
       body: Stack(
         children: [

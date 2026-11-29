@@ -433,7 +433,7 @@ class _HomeTab extends StatelessWidget {
               ),
 
               // ── Today's Cosmic Overview ──────────────────────────
-              _SectionTitle(
+              const _SectionTitle(
                 title: "Today's Cosmic Energy",
                 icon: Icons.blur_on_rounded,
               ),
@@ -445,7 +445,7 @@ class _HomeTab extends StatelessWidget {
               const SizedBox(height: 28),
 
               // ── Feature Grid ─────────────────────────────────────
-              _SectionTitle(
+              const _SectionTitle(
                 title: 'Astrological Services',
                 icon: Icons.grid_view_rounded,
               ),
@@ -454,13 +454,13 @@ class _HomeTab extends StatelessWidget {
               const SizedBox(height: 28),
 
               // ── Zodiac Scroll ─────────────────────────────────────
-              _SectionTitle(title: 'Zodiac Signs', icon: Icons.stars_rounded),
+              const _SectionTitle(title: 'Zodiac Signs', icon: Icons.stars_rounded),
               const SizedBox(height: 12),
               _ZodiacScroll(),
               const SizedBox(height: 28),
 
               // ── Top Experts Preview ───────────────────────────────
-              _SectionTitle(
+              const _SectionTitle(
                 title: 'Verified Astrologers',
                 icon: Icons.support_agent_rounded,
               ),
@@ -513,7 +513,7 @@ class _CosmicOverviewCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final now = DateTime.now();
-    final signs = AppConstants.zodiacSigns;
+    const signs = AppConstants.zodiacSigns;
     final month = now.month;
     final day = now.day;
     String todaySign = 'Scorpio';
@@ -631,9 +631,9 @@ class _CosmicOverviewCard extends StatelessWidget {
           const SizedBox(height: 16),
           const Divider(color: AppTheme.divider),
           const SizedBox(height: 12),
-          Row(
+          const Row(
             mainAxisAlignment: MainAxisAlignment.spaceAround,
-            children: const [
+            children: [
               _CosmicStat(
                 label: 'Lucky #',
                 value: '7',
@@ -869,7 +869,7 @@ class _FeatureItem {
 class _ZodiacScroll extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
-    final signs = AppConstants.zodiacSigns;
+    const signs = AppConstants.zodiacSigns;
     return SizedBox(
       height: 105,
       child: ListView.separated(

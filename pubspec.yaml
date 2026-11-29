@@ -54,6 +54,9 @@ dependencies:
   # Push & System Notifications
   flutter_local_notifications: ^17.2.3
 
+  # Audio & Voice Consultation (Path B AI Astrologer)
+  flutter_tts: ^4.2.2
+
 dev_dependencies:
   flutter_test:
     sdk: flutter

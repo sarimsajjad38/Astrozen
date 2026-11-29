@@ -652,7 +652,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       const SizedBox(height: 24),
 
                       // ── Section: Preferences ─────────────────────
-                      _SectionHeader(
+                      const _SectionHeader(
                         title: 'Preferences',
                         icon: Icons.tune_rounded,
                       ),
@@ -787,7 +787,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       const SizedBox(height: 24),
 
                       // ── Section: Astrological Modules ───────────
-                      _SectionHeader(
+                      const _SectionHeader(
                         title: 'Astrological Hub',
                         icon: FontAwesomeIcons.moon,
                       ),
@@ -832,7 +832,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       const SizedBox(height: 24),
 
                       // ── Section: Support & Info ───────────────────
-                      _SectionHeader(
+                      const _SectionHeader(
                         title: 'Support & Trust',
                         icon: Icons.shield_outlined,
                       ),

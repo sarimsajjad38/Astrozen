@@ -231,6 +231,15 @@ class AuthProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<bool> deductWalletMinutes(int minutes) async {
+    if (_walletMinutes < minutes) return false;
+    _walletMinutes -= minutes;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt('walletMinutes', _walletMinutes);
+    notifyListeners();
+    return true;
+  }
+
   Future<void> logout() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.clear();

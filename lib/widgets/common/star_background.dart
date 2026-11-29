@@ -83,7 +83,7 @@ class _StaticStarPainter extends CustomPainter {
 
     final w = size.width;
     final h = size.height;
-    final twoPi = 2 * math.pi;
+    const twoPi = 2 * math.pi;
 
     for (final s in _stars) {
       final alpha = (math.sin(progress * twoPi + s.phase) + 1.0) * 0.35 + 0.15;
