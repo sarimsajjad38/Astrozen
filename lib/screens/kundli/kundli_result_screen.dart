@@ -213,45 +213,227 @@ class _NorthIndianChartPainter extends CustomPainter {
   final Map<String, dynamic> data;
   _NorthIndianChartPainter(this.data);
 
+  static int _getZodiacNumber(String? signName) {
+    if (signName == null || signName.isEmpty) return 1;
+    final s = signName.toLowerCase().trim();
+    if (s.contains('ari') || s.contains('mesh')) return 1;
+    if (s.contains('tau') || s.contains('vrishabh')) return 2;
+    if (s.contains('gem') || s.contains('mithun')) return 3;
+    if (s.contains('can') || s.contains('kark')) return 4;
+    if (s.contains('leo') || s.contains('simh')) return 5;
+    if (s.contains('vir') || s.contains('kanya')) return 6;
+    if (s.contains('lib') || s.contains('tula')) return 7;
+    if (s.contains('sco') || s.contains('vrishchik')) return 8;
+    if (s.contains('sag') || s.contains('dhanu')) return 9;
+    if (s.contains('cap') || s.contains('makar')) return 10;
+    if (s.contains('aqu') || s.contains('kumbh')) return 11;
+    if (s.contains('pis') || s.contains('meen')) return 12;
+    return 1;
+  }
+
+  static String _getPlanetShortCode(String name) {
+    final n = name.toLowerCase().trim();
+    if (n.contains('sun') || n.contains('surya')) return 'Su';
+    if (n.contains('moon') || n.contains('chandra')) return 'Mo';
+    if (n.contains('mars') || n.contains('mangal')) return 'Ma';
+    if (n.contains('mercury') || n.contains('budha')) return 'Me';
+    if (n.contains('jupiter') || n.contains('guru') || n.contains('brihaspati')) return 'Ju';
+    if (n.contains('venus') || n.contains('shukra')) return 'Ve';
+    if (n.contains('saturn') || n.contains('shani')) return 'Sa';
+    if (n.contains('rahu')) return 'Ra';
+    if (n.contains('ketu')) return 'Ke';
+    if (n.contains('asc') || n.contains('lagna')) return 'Asc';
+    return name.length >= 2 ? name.substring(0, 2) : name;
+  }
+
   @override
   void paint(Canvas canvas, Size size) {
     final w = size.width;
     final h = size.height;
 
-    final borderPaint = Paint()
-      ..color = AppTheme.starGold.withValues(alpha: 0.8)
-      ..strokeWidth = 2
+    // ── Outer and Inner Borders ──────────────────────────────────
+    final outerBorderPaint = Paint()
+      ..color = AppTheme.starGold
+      ..strokeWidth = 2.5
+      ..style = PaintingStyle.stroke;
+
+    final innerBorderPaint = Paint()
+      ..color = AppTheme.starGold.withValues(alpha: 0.35)
+      ..strokeWidth = 1.0
       ..style = PaintingStyle.stroke;
 
     final linePaint = Paint()
-      ..color = AppTheme.starGold.withValues(alpha: 0.5)
-      ..strokeWidth = 1.2
+      ..color = AppTheme.starGold.withValues(alpha: 0.85)
+      ..strokeWidth = 1.4
       ..style = PaintingStyle.stroke;
 
-    canvas.drawRect(Rect.fromLTWH(0, 0, w, h), borderPaint);
-    canvas.drawLine(Offset.zero, Offset(w, h), linePaint);
-    canvas.drawLine(Offset(w, 0), Offset(0, h), linePaint);
+    // Outer boundary
+    canvas.drawRect(Rect.fromLTWH(0, 0, w, h), outerBorderPaint);
+    canvas.drawRect(Rect.fromLTWH(4, 4, w - 8, h - 8), innerBorderPaint);
 
-    final path = Path()
-      ..moveTo(w / 2, 0)
-      ..lineTo(w, h / 2)
-      ..lineTo(w / 2, h)
-      ..lineTo(0, h / 2)
+    // Diagonals
+    canvas.drawLine(const Offset(4, 4), Offset(w - 4, h - 4), linePaint);
+    canvas.drawLine(Offset(4, h - 4), Offset(w - 4, 4), linePaint);
+
+    // Diamond (connecting midpoints of the four edges)
+    final diamondPath = Path()
+      ..moveTo(w / 2, 4)
+      ..lineTo(w - 4, h / 2)
+      ..lineTo(w / 2, h - 4)
+      ..lineTo(4, h / 2)
       ..close();
-    canvas.drawPath(path, linePaint);
+    canvas.drawPath(diamondPath, linePaint);
 
-    // Label Center House (House 1 - Lagna)
-    final textPainter = TextPainter(textDirection: TextDirection.ltr);
-    textPainter.text = TextSpan(
-      text: 'Lagna: ${data['lagna'] ?? ""}',
-      style: GoogleFonts.outfit(color: AppTheme.starGold, fontSize: 12, fontWeight: FontWeight.bold),
+    // ── Extract Planets per House ────────────────────────────────
+    final Map<int, List<String>> planetsInHouse = {
+      for (int i = 1; i <= 12; i++) i: <String>[],
+    };
+
+    final rawPlanets = data['planetPositions'] ?? data['planets'] ?? [];
+    if (rawPlanets is List) {
+      for (final p in rawPlanets) {
+        if (p is Map) {
+          final house = int.tryParse(p['house']?.toString() ?? '') ?? 1;
+          final name = (p['planet'] ?? p['name'] ?? '').toString();
+          if (name.isNotEmpty && house >= 1 && house <= 12) {
+            final isRetro = p['isRetrograde'] == true || p['status'] == 'Retrograde';
+            final code = _getPlanetShortCode(name) + (isRetro ? '(R)' : '');
+            planetsInHouse[house]!.add(code);
+          }
+        }
+      }
+    }
+
+    // Always place Lagna (Asc) in House 1
+    planetsInHouse[1]!.insert(0, 'Asc');
+
+    // ── Calculate Rashi Numbers for Each House ───────────────────
+    final int lagnaNum = _getZodiacNumber((data['lagna'] ?? data['rashi'] ?? '').toString());
+    int getSignForHouse(int house) => ((lagnaNum - 1 + (house - 1)) % 12) + 1;
+
+    // Coordinate positions for all 12 Houses
+    final List<Map<String, Offset>> houseLayout = [
+      // House 1 (Top Center Diamond)
+      {'num': Offset(w * 0.50, h * 0.36), 'planets': Offset(w * 0.50, h * 0.18)},
+      // House 2 (Top Left Triangle)
+      {'num': Offset(w * 0.35, h * 0.17), 'planets': Offset(w * 0.20, h * 0.10)},
+      // House 3 (Upper Left Side Triangle)
+      {'num': Offset(w * 0.17, h * 0.35), 'planets': Offset(w * 0.10, h * 0.20)},
+      // House 4 (Left Center Diamond)
+      {'num': Offset(w * 0.36, h * 0.50), 'planets': Offset(w * 0.20, h * 0.50)},
+      // House 5 (Lower Left Side Triangle)
+      {'num': Offset(w * 0.17, h * 0.65), 'planets': Offset(w * 0.10, h * 0.80)},
+      // House 6 (Bottom Left Triangle)
+      {'num': Offset(w * 0.35, h * 0.83), 'planets': Offset(w * 0.20, h * 0.90)},
+      // House 7 (Bottom Center Diamond)
+      {'num': Offset(w * 0.50, h * 0.64), 'planets': Offset(w * 0.50, h * 0.80)},
+      // House 8 (Bottom Right Triangle)
+      {'num': Offset(w * 0.65, h * 0.83), 'planets': Offset(w * 0.80, h * 0.90)},
+      // House 9 (Lower Right Side Triangle)
+      {'num': Offset(w * 0.83, h * 0.65), 'planets': Offset(w * 0.90, h * 0.80)},
+      // House 10 (Right Center Diamond)
+      {'num': Offset(w * 0.64, h * 0.50), 'planets': Offset(w * 0.80, h * 0.50)},
+      // House 11 (Upper Right Side Triangle)
+      {'num': Offset(w * 0.83, h * 0.35), 'planets': Offset(w * 0.90, h * 0.20)},
+      // House 12 (Top Right Triangle)
+      {'num': Offset(w * 0.65, h * 0.17), 'planets': Offset(w * 0.80, h * 0.10)},
+    ];
+
+    // ── Paint Each House ─────────────────────────────────────────
+    for (int i = 0; i < 12; i++) {
+      final houseNum = i + 1;
+      final signNum = getSignForHouse(houseNum);
+      final layout = houseLayout[i];
+
+      // Draw Rashi Number
+      _drawCenteredText(
+        canvas: canvas,
+        text: signNum.toString(),
+        center: layout['num']!,
+        style: GoogleFonts.outfit(
+          color: AppTheme.starGold,
+          fontSize: 11,
+          fontWeight: FontWeight.w800,
+        ),
+      );
+
+      // Draw Planets
+      final planets = planetsInHouse[houseNum]!;
+      if (planets.isNotEmpty) {
+        _drawPlanetsInHouse(
+          canvas: canvas,
+          planets: planets,
+          center: layout['planets']!,
+        );
+      }
+    }
+  }
+
+  void _drawPlanetsInHouse({
+    required Canvas canvas,
+    required List<String> planets,
+    required Offset center,
+  }) {
+    if (planets.isEmpty) return;
+
+    if (planets.length <= 2) {
+      final text = planets.join('  ');
+      _drawCenteredText(
+        canvas: canvas,
+        text: text,
+        center: center,
+        style: GoogleFonts.outfit(
+          color: Colors.white,
+          fontSize: 10.5,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.5,
+        ),
+      );
+    } else {
+      // Split into two stacked lines if 3 or more planets in the same house
+      final half = (planets.length / 2).ceil();
+      final line1 = planets.sublist(0, half).join(' ');
+      final line2 = planets.sublist(half).join(' ');
+
+      _drawCenteredText(
+        canvas: canvas,
+        text: line1,
+        center: Offset(center.dx, center.dy - 6),
+        style: GoogleFonts.outfit(
+          color: Colors.white,
+          fontSize: 9.5,
+          fontWeight: FontWeight.w700,
+        ),
+      );
+      _drawCenteredText(
+        canvas: canvas,
+        text: line2,
+        center: Offset(center.dx, center.dy + 6),
+        style: GoogleFonts.outfit(
+          color: AppTheme.starGold,
+          fontSize: 9.5,
+          fontWeight: FontWeight.w700,
+        ),
+      );
+    }
+  }
+
+  void _drawCenteredText({
+    required Canvas canvas,
+    required String text,
+    required Offset center,
+    required TextStyle style,
+  }) {
+    final tp = TextPainter(
+      text: TextSpan(text: text, style: style),
+      textDirection: TextDirection.ltr,
     );
-    textPainter.layout();
-    textPainter.paint(canvas, Offset((w - textPainter.width) / 2, h / 4));
+    tp.layout();
+    tp.paint(canvas, Offset(center.dx - tp.width / 2, center.dy - tp.height / 2));
   }
 
   @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => true;
 }
 
 class _PlanetsView extends StatelessWidget {
