@@ -19,56 +19,57 @@ export class IapService {
     }
 
     try {
-      // 2. Fetch user
-      const user = await this.prisma.user.findUnique({
-        where: { id: params.userId },
-      });
+      const updatedUser = await this.prisma.$transaction(async (tx) => {
+        const user = await tx.user.findUnique({ where: { id: params.userId } });
+        if (!user) return undefined;
 
-      if (!user) {
-        return { success: true, data: result };
-      }
+        // The token is globally unique. A retry must return the existing
+        // entitlement without adding wallet minutes or another ledger row.
+        const existingPurchase = await tx.iapPurchase.findUnique({
+          where: { purchaseToken: params.purchaseToken },
+        });
+        if (existingPurchase) {
+          if (existingPurchase.userId !== user.id) {
+            throw new Error('Purchase token is already associated with another user.');
+          }
+          return user;
+        }
 
-      const newMinutes = user.walletMinutes + result.grantedMinutes;
+        const newMinutes = user.walletMinutes + result.grantedMinutes;
+        await tx.iapPurchase.create({
+          data: {
+            userId: user.id,
+            packageName: params.packageName,
+            productId: params.productId,
+            purchaseToken: params.purchaseToken,
+            orderId: result.orderId,
+            purchaseState: 0,
+            isAcknowledged: true,
+          },
+        });
 
-      // 3. Persist IapPurchase record in Supabase
-      await this.prisma.iapPurchase.upsert({
-        where: { purchaseToken: params.purchaseToken },
-        update: {
-          purchaseState: 0,
-          isAcknowledged: true,
-        },
-        create: {
-          userId: user.id,
-          packageName: params.packageName,
-          productId: params.productId,
-          purchaseToken: params.purchaseToken,
-          orderId: result.orderId,
-          purchaseState: 0,
-          isAcknowledged: true,
-        },
-      });
+        const nextUser = await tx.user.update({
+          where: { id: user.id },
+          data: {
+            walletMinutes: newMinutes,
+            isSubscribed: result.isSubscription ? true : user.isSubscribed,
+            subscriptionTier: result.isSubscription ? result.tier : user.subscriptionTier,
+          },
+        });
 
-      // 4. Update user subscription and wallet minutes
-      const updatedUser = await this.prisma.user.update({
-        where: { id: user.id },
-        data: {
-          walletMinutes: newMinutes,
-          isSubscribed: result.isSubscription ? true : user.isSubscribed,
-          subscriptionTier: result.isSubscription ? result.tier : user.subscriptionTier,
-        },
-      });
+        await tx.walletLedger.create({
+          data: {
+            userId: user.id,
+            deltaMinutes: result.grantedMinutes,
+            deltaCoins: 0,
+            balanceAfter: newMinutes,
+            actionType: 'IAP_RECHARGE',
+            referenceId: result.orderId,
+            description: `Google Play purchase verified: ${params.productId} (+${result.grantedMinutes} mins)`,
+          },
+        });
 
-      // 5. Create audit ledger record
-      await this.prisma.walletLedger.create({
-        data: {
-          userId: user.id,
-          deltaMinutes: result.grantedMinutes,
-          deltaCoins: 0,
-          balanceAfter: newMinutes,
-          actionType: 'IAP_RECHARGE',
-          referenceId: result.orderId,
-          description: `Google Play purchase verified: ${params.productId} (+${result.grantedMinutes} mins)`,
-        },
+        return nextUser;
       });
 
       return { success: true, data: result, updatedUser };

@@ -121,22 +121,12 @@ class GooglePlayBillingService {
       if (result['isValid'] == true && context != null && context.mounted) {
         final auth = context.read<AuthProvider>();
         final sub = context.read<SubscriptionProvider>();
-
-        if (isSub) {
-          if (purchase.productID == annualVipId) {
-            await sub.activateAnnual();
-            await auth.creditSubscription(120, 'Annual VIP');
-          } else {
-            await sub.activateMonthly();
-            await auth.creditSubscription(45, 'Monthly VIP');
-          }
-        } else {
-          // Minute packs
-          int minutes = (result['grantedMinutes'] as num?)?.toInt() ?? 10;
-          if (purchase.productID == pack50MinsId) minutes = 50;
-          if (purchase.productID == pack100MinsId) minutes = 100;
-          await auth.creditSubscription(minutes, 'Minutes Pack');
-        }
+        final refreshed = await auth.refreshBackendProfile();
+        if (!refreshed) return false;
+        await sub.applyServerEntitlement(
+          isSubscribed: auth.isSubscribed,
+          tier: auth.subscriptionTier,
+        );
         return true;
       }
       return false;
@@ -176,33 +166,11 @@ class GooglePlayBillingService {
           return await _iap.buyConsumable(purchaseParam: purchaseParam);
         }
       } else {
-        // Fallback / Sandbox mode when running on dev device before Google Play approval
-        debugPrint('[GooglePlayBilling] Running in verified dev mode for $productId');
-        final token = 'play_token_${DateTime.now().millisecondsSinceEpoch}';
-        final result = await AstrozenApiService.verifyPurchase(
-          productId: productId,
-          purchaseToken: token,
-          isSubscription: isSubscription,
+        onPurchaseResult?.call(
+          'Google Play Billing is unavailable. No payment was made.',
+          false,
         );
-
-        if (context.mounted) {
-          final auth = context.read<AuthProvider>();
-          final sub = context.read<SubscriptionProvider>();
-
-          if (isSubscription) {
-            if (productId.contains('annual')) {
-              await sub.activateAnnual();
-              await auth.creditSubscription(120, 'Annual VIP');
-            } else {
-              await sub.activateMonthly();
-              await auth.creditSubscription(45, 'Monthly VIP');
-            }
-          } else {
-            int mins = (result['grantedMinutes'] as num?)?.toInt() ?? 15;
-            await auth.creditSubscription(mins, 'Minutes Pack');
-          }
-        }
-        return true;
+        return false;
       }
     } catch (e) {
       debugPrint('[GooglePlayBilling] Buy error: $e');

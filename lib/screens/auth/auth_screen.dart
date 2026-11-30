@@ -1,7 +1,10 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../core/theme/app_theme.dart';
 import '../../providers/auth_provider.dart';
 import '../../widgets/common/star_background.dart';
@@ -16,64 +19,215 @@ class AuthScreen extends StatefulWidget {
 class _AuthScreenState extends State<AuthScreen> {
   final _formKey = GlobalKey<FormState>();
   final _nameController = TextEditingController();
-  final _identifierController = TextEditingController();
-  final _passwordController = TextEditingController();
+  final _emailController = TextEditingController();
+  final _otpController = TextEditingController();
 
-  bool _isPasswordVisible = false;
-  bool _isLoading = false;
+  bool _otpSent = false;
+  bool _isSubmitting = false;
+  String? _errorMessage;
+  int _resendCooldown = 0;
+  Timer? _cooldownTimer;
 
   @override
   void dispose() {
+    _cooldownTimer?.cancel();
     _nameController.dispose();
-    _identifierController.dispose();
-    _passwordController.dispose();
+    _emailController.dispose();
+    _otpController.dispose();
     super.dispose();
   }
 
-  Future<void> _handleSignIn() async {
+  void _startResendCooldown() {
+    _cooldownTimer?.cancel();
+    setState(() => _resendCooldown = 60);
+    _cooldownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      if (_resendCooldown <= 1) {
+        timer.cancel();
+        setState(() => _resendCooldown = 0);
+      } else {
+        setState(() => _resendCooldown--);
+      }
+    });
+  }
+
+  Future<void> _handleSendOtp() async {
+    if (_isSubmitting) return;
     if (!_formKey.currentState!.validate()) return;
 
-    setState(() => _isLoading = true);
+    setState(() {
+      _isSubmitting = true;
+      _errorMessage = null;
+    });
 
-    final identifier = _identifierController.text.trim();
-    final name = _nameController.text.trim().isEmpty ? 'Cosmic Seeker' : _nameController.text.trim();
+    final email = AuthProvider.normalizeEmail(_emailController.text);
+    final name = _nameController.text.trim();
 
     try {
-      final auth = context.read<AuthProvider>();
-      await auth.login(identifier, name);
+      await context.read<AuthProvider>().sendEmailOtp(
+            email,
+            name: name.isNotEmpty ? name : null,
+          );
 
       if (!mounted) return;
+      _otpController.clear();
+      setState(() => _otpSent = true);
+      _startResendCooldown();
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Verification code sent to $email'),
+          backgroundColor: AppTheme.successGreen,
+        ),
+      );
+    } on AuthException catch (e) {
+      if (mounted) {
+        setState(() => _errorMessage = e.message);
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => _errorMessage =
+              'Could not send verification code. Please try again.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
+    }
+  }
+
+  Future<void> _handleVerifyOtp() async {
+    if (_isSubmitting) return;
+    final otp = _otpController.text.trim();
+    if (!RegExp(r'^\d{6}$').hasMatch(otp)) {
+      setState(() => _errorMessage = 'Please enter the 6-digit numeric code.');
+      return;
+    }
+
+    setState(() {
+      _isSubmitting = true;
+      _errorMessage = null;
+    });
+
+    final email = AuthProvider.normalizeEmail(_emailController.text);
+    final name = _nameController.text.trim();
+    final auth = context.read<AuthProvider>();
+
+    try {
+      await auth.verifyEmailOtp(
+        email: email,
+        otp: otp,
+        name: name.isNotEmpty ? name : null,
+      );
+
+      if (!mounted) return;
+
+      if (auth.profileSyncPending) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text(
+              'Signed in! Server profile sync will retry automatically.',
+            ),
+            action: SnackBarAction(
+              label: 'Retry',
+              textColor: AppTheme.starGold,
+              onPressed: () => auth.syncBackendProfile(),
+            ),
+          ),
+        );
+      }
 
       if (auth.hasCompletedHoroscopeProfile) {
         context.go('/home');
       } else {
         context.go('/horoscope-registration');
       }
+    } on AuthException catch (e) {
+      if (mounted) {
+        setState(() => _errorMessage = e.message);
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => _errorMessage = 'Invalid or expired code. Please try again.',
+        );
+      }
     } finally {
-      if (mounted) setState(() => _isLoading = false);
+      if (mounted) setState(() => _isSubmitting = false);
     }
   }
 
-  Future<void> _handleGoogleSignIn() async {
-    setState(() => _isLoading = true);
-    await Future.delayed(const Duration(milliseconds: 600));
+  Future<void> _handleResendOtp() async {
+    if (_isSubmitting || _resendCooldown > 0) return;
 
-    if (!mounted) return;
-    final auth = context.read<AuthProvider>();
-    await auth.login('google_user@gmail.com', 'Cosmic Seeker');
+    setState(() {
+      _isSubmitting = true;
+      _errorMessage = null;
+    });
 
-    if (!mounted) return;
-    if (auth.hasCompletedHoroscopeProfile) {
-      context.go('/home');
-    } else {
-      context.go('/horoscope-registration');
+    final email = AuthProvider.normalizeEmail(_emailController.text);
+    final name = _nameController.text.trim();
+
+    try {
+      await context.read<AuthProvider>().resendEmailOtp(
+            email,
+            name: name.isNotEmpty ? name : null,
+          );
+      if (!mounted) return;
+      _startResendCooldown();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('A new 6-digit code was sent to $email'),
+          backgroundColor: AppTheme.successGreen,
+        ),
+      );
+    } on AuthException catch (e) {
+      if (mounted) setState(() => _errorMessage = e.message);
+    } catch (_) {
+      if (mounted) {
+        setState(() => _errorMessage = 'Failed to resend code. Try again.');
+      }
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
     }
   }
 
-  void _handleGuestSignIn() {
-    final auth = context.read<AuthProvider>();
-    auth.login('', 'Cosmic Seeker');
-    context.go('/home');
+  void _resetToEmailStep() {
+    _cooldownTimer?.cancel();
+    setState(() {
+      _otpSent = false;
+      _resendCooldown = 0;
+      _errorMessage = null;
+      _otpController.clear();
+    });
+  }
+
+  InputDecoration _inputDecoration({
+    required String hint,
+    required IconData icon,
+  }) {
+    return InputDecoration(
+      hintText: hint,
+      hintStyle: GoogleFonts.outfit(color: AppTheme.textMuted, fontSize: 13),
+      prefixIcon: Icon(icon, color: AppTheme.starGold, size: 20),
+      filled: true,
+      fillColor: AppTheme.cardBg,
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(16),
+        borderSide: const BorderSide(color: AppTheme.divider),
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(16),
+        borderSide: const BorderSide(color: AppTheme.divider),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(16),
+        borderSide: const BorderSide(color: AppTheme.starGold, width: 1.5),
+      ),
+    );
   }
 
   @override
@@ -86,7 +240,8 @@ class _AuthScreenState extends State<AuthScreen> {
             child: Center(
               child: SingleChildScrollView(
                 physics: const BouncingScrollPhysics(),
-                padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 20),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 26, vertical: 20),
                 child: Form(
                   key: _formKey,
                   child: Column(
@@ -103,7 +258,10 @@ class _AuthScreenState extends State<AuthScreen> {
                               decoration: BoxDecoration(
                                 shape: BoxShape.circle,
                                 gradient: const RadialGradient(
-                                  colors: [AppTheme.royalPurple, AppTheme.deepPurple],
+                                  colors: [
+                                    AppTheme.royalPurple,
+                                    AppTheme.deepPurple,
+                                  ],
                                 ),
                                 border: Border.all(
                                   color: AppTheme.starGold.withValues(alpha: 0.5),
@@ -111,7 +269,8 @@ class _AuthScreenState extends State<AuthScreen> {
                                 ),
                                 boxShadow: [
                                   BoxShadow(
-                                    color: AppTheme.royalPurple.withValues(alpha: 0.5),
+                                    color: AppTheme.royalPurple
+                                        .withValues(alpha: 0.5),
                                     blurRadius: 30,
                                     spreadRadius: 6,
                                   ),
@@ -127,7 +286,9 @@ class _AuthScreenState extends State<AuthScreen> {
                             ),
                             const SizedBox(height: 18),
                             Text(
-                              'Sign In to AstroZen',
+                              _otpSent
+                                  ? 'Verify Your Email'
+                                  : 'Sign In to AstroZen',
                               style: GoogleFonts.outfit(
                                 fontSize: 26,
                                 fontWeight: FontWeight.w800,
@@ -136,7 +297,9 @@ class _AuthScreenState extends State<AuthScreen> {
                             ),
                             const SizedBox(height: 6),
                             Text(
-                              'Enter your details for celestial predictions & guidance',
+                              _otpSent
+                                  ? 'Enter the 6-digit code sent to ${AuthProvider.normalizeEmail(_emailController.text)}'
+                                  : 'Enter your email to receive a secure verification code',
                               textAlign: TextAlign.center,
                               style: GoogleFonts.outfit(
                                 fontSize: 13,
@@ -146,280 +309,250 @@ class _AuthScreenState extends State<AuthScreen> {
                           ],
                         ),
                       ),
-                      const SizedBox(height: 36),
+                      const SizedBox(height: 32),
 
-                      // ── Full Name Input ────────────────────────────
-                      Text(
-                        'Your Full Name',
-                        style: GoogleFonts.outfit(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: AppTheme.textSecondary,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      TextFormField(
-                        controller: _nameController,
-                        style: GoogleFonts.outfit(color: AppTheme.textPrimary),
-                        decoration: InputDecoration(
-                          hintText: 'e.g. Sarin Sajjad',
-                          hintStyle: GoogleFonts.outfit(color: AppTheme.textMuted, fontSize: 13),
-                          prefixIcon: const Icon(
-                            Icons.person_outline_rounded,
-                            color: AppTheme.starGold,
-                            size: 20,
-                          ),
-                          filled: true,
-                          fillColor: AppTheme.cardBg,
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(16),
-                            borderSide: const BorderSide(color: AppTheme.divider),
-                          ),
-                          enabledBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(16),
-                            borderSide: const BorderSide(color: AppTheme.divider),
-                          ),
-                          focusedBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(16),
-                            borderSide: const BorderSide(color: AppTheme.starGold, width: 1.5),
-                          ),
-                        ),
-                        validator: (value) {
-                          if (value == null || value.trim().isEmpty) {
-                            return 'Please enter your name';
-                          }
-                          return null;
-                        },
-                      ),
-                      const SizedBox(height: 18),
-
-                      // ── Mobile Number or Email Input ───────────────
-                      Text(
-                        'Mobile Number or Email',
-                        style: GoogleFonts.outfit(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: AppTheme.textSecondary,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      TextFormField(
-                        controller: _identifierController,
-                        keyboardType: TextInputType.emailAddress,
-                        style: GoogleFonts.outfit(color: AppTheme.textPrimary),
-                        decoration: InputDecoration(
-                          hintText: 'e.g. 9876543210 or seeker@gmail.com',
-                          hintStyle: GoogleFonts.outfit(color: AppTheme.textMuted, fontSize: 13),
-                          prefixIcon: const Icon(
-                            Icons.alternate_email_rounded,
-                            color: AppTheme.starGold,
-                            size: 20,
-                          ),
-                          filled: true,
-                          fillColor: AppTheme.cardBg,
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(16),
-                            borderSide: const BorderSide(color: AppTheme.divider),
-                          ),
-                          enabledBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(16),
-                            borderSide: const BorderSide(color: AppTheme.divider),
-                          ),
-                          focusedBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(16),
-                            borderSide: const BorderSide(color: AppTheme.starGold, width: 1.5),
-                          ),
-                        ),
-                        validator: (value) {
-                          if (value == null || value.trim().isEmpty) {
-                            return 'Please enter your phone number or email';
-                          }
-                          return null;
-                        },
-                      ),
-                      const SizedBox(height: 18),
-
-                      // ── Password / Cosmic Security PIN ─────────────
-                      Text(
-                        'Password / Security Key',
-                        style: GoogleFonts.outfit(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: AppTheme.textSecondary,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      TextFormField(
-                        controller: _passwordController,
-                        obscureText: !_isPasswordVisible,
-                        style: GoogleFonts.outfit(color: AppTheme.textPrimary),
-                        decoration: InputDecoration(
-                          hintText: '••••••••',
-                          hintStyle: GoogleFonts.outfit(color: AppTheme.textMuted, fontSize: 13),
-                          prefixIcon: const Icon(
-                            Icons.lock_outline_rounded,
-                            color: AppTheme.starGold,
-                            size: 20,
-                          ),
-                          suffixIcon: IconButton(
-                            icon: Icon(
-                              _isPasswordVisible
-                                  ? Icons.visibility_off_outlined
-                                  : Icons.visibility_outlined,
-                              color: AppTheme.textMuted,
-                              size: 20,
-                            ),
-                            onPressed: () {
-                              setState(() => _isPasswordVisible = !_isPasswordVisible);
-                            },
-                          ),
-                          filled: true,
-                          fillColor: AppTheme.cardBg,
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(16),
-                            borderSide: const BorderSide(color: AppTheme.divider),
-                          ),
-                          enabledBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(16),
-                            borderSide: const BorderSide(color: AppTheme.divider),
-                          ),
-                          focusedBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(16),
-                            borderSide: const BorderSide(color: AppTheme.starGold, width: 1.5),
-                          ),
-                        ),
-                        validator: (value) {
-                          if (value != null && value.isNotEmpty && value.length < 4) {
-                            return 'Password must be at least 4 characters';
-                          }
-                          return null;
-                        },
-                      ),
-                      const SizedBox(height: 28),
-
-                      // ── Sign In Button ─────────────────────────────
-                      SizedBox(
-                        width: double.infinity,
-                        height: 54,
-                        child: ElevatedButton(
-                          onPressed: _isLoading ? null : _handleSignIn,
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: AppTheme.starGold,
-                            foregroundColor: AppTheme.deepSpace,
-                            elevation: 4,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(16),
-                            ),
-                          ),
-                          child: _isLoading
-                              ? const SizedBox(
-                                  width: 22,
-                                  height: 22,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2.5,
-                                    color: AppTheme.deepSpace,
-                                  ),
-                                )
-                              : Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    Text(
-                                      'Sign In & Begin',
-                                      style: GoogleFonts.outfit(
-                                        fontSize: 16,
-                                        fontWeight: FontWeight.w700,
-                                        color: AppTheme.deepSpace,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    const Icon(Icons.arrow_forward_rounded, size: 20),
-                                  ],
-                                ),
-                        ),
-                      ),
-                      const SizedBox(height: 20),
-
-                      // ── Divider ───────────────────────────────────
-                      Row(
-                        children: [
-                          const Expanded(child: Divider(color: AppTheme.divider)),
-                          Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 14),
-                            child: Text(
-                              'OR',
-                              style: GoogleFonts.outfit(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                                color: AppTheme.textMuted,
-                                letterSpacing: 1,
-                              ),
-                            ),
-                          ),
-                          const Expanded(child: Divider(color: AppTheme.divider)),
-                        ],
-                      ),
-                      const SizedBox(height: 20),
-
-                      // ── Google Sign In Button ─────────────────────
-                      SizedBox(
-                        width: double.infinity,
-                        height: 52,
-                        child: OutlinedButton(
-                          onPressed: _isLoading ? null : _handleGoogleSignIn,
-                          style: OutlinedButton.styleFrom(
-                            backgroundColor: AppTheme.cardBg,
-                            side: BorderSide(
-                              color: AppTheme.starGold.withValues(alpha: 0.3),
-                            ),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(16),
+                      if (_errorMessage != null) ...[
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 12),
+                          decoration: BoxDecoration(
+                            color: AppTheme.errorRed.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: AppTheme.errorRed.withValues(alpha: 0.45),
                             ),
                           ),
                           child: Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
                             children: [
-                              Container(
-                                padding: const EdgeInsets.all(4),
-                                decoration: const BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: Colors.white,
-                                ),
-                                child: const Icon(
-                                  Icons.g_mobiledata_rounded,
-                                  color: Color(0xFF4285F4),
-                                  size: 22,
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              Text(
-                                'Continue with Google',
-                                style: GoogleFonts.outfit(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w600,
-                                  color: AppTheme.textPrimary,
+                              const Icon(Icons.error_outline_rounded,
+                                  color: AppTheme.errorRed, size: 18),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  _errorMessage!,
+                                  style: GoogleFonts.outfit(
+                                    fontSize: 12.5,
+                                    color: AppTheme.textPrimary,
+                                  ),
                                 ),
                               ),
                             ],
                           ),
                         ),
-                      ),
-                      const SizedBox(height: 14),
+                        const SizedBox(height: 18),
+                      ],
 
-                      // ── Continue as Guest ─────────────────────────
-                      Center(
-                        child: TextButton(
-                          onPressed: _handleGuestSignIn,
-                          child: Text(
-                            'Skip for now · Explore as Guest',
-                            style: GoogleFonts.outfit(
-                              fontSize: 13,
-                              color: AppTheme.starGold,
-                              fontWeight: FontWeight.w600,
-                            ),
+                      if (!_otpSent) ...[
+                        // ── Full Name Input ────────────────────────────
+                        Text(
+                          'Your Full Name',
+                          style: GoogleFonts.outfit(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: AppTheme.textSecondary,
                           ),
                         ),
-                      ),
-                      const SizedBox(height: 24),
+                        const SizedBox(height: 8),
+                        TextFormField(
+                          controller: _nameController,
+                          textInputAction: TextInputAction.next,
+                          style: GoogleFonts.outfit(color: AppTheme.textPrimary),
+                          decoration: _inputDecoration(
+                            hint: 'e.g. Sarin Sajjad',
+                            icon: Icons.person_outline_rounded,
+                          ),
+                        ),
+                        const SizedBox(height: 18),
+
+                        // ── Email Address Input ────────────────────────
+                        Text(
+                          'Email Address',
+                          style: GoogleFonts.outfit(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: AppTheme.textSecondary,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        TextFormField(
+                          controller: _emailController,
+                          keyboardType: TextInputType.emailAddress,
+                          autocorrect: false,
+                          textInputAction: TextInputAction.done,
+                          style: GoogleFonts.outfit(color: AppTheme.textPrimary),
+                          decoration: _inputDecoration(
+                            hint: 'e.g. seeker@gmail.com',
+                            icon: Icons.alternate_email_rounded,
+                          ),
+                          validator: (value) {
+                            if (value == null || value.trim().isEmpty) {
+                              return 'Please enter your email address';
+                            }
+                            if (!AuthProvider.isValidEmail(value)) {
+                              return 'Please enter a valid email address';
+                            }
+                            return null;
+                          },
+                          onFieldSubmitted: (_) => _handleSendOtp(),
+                        ),
+                        const SizedBox(height: 28),
+
+                        // ── Send OTP Button ────────────────────────────
+                        SizedBox(
+                          width: double.infinity,
+                          height: 54,
+                          child: ElevatedButton(
+                            onPressed: _isSubmitting ? null : _handleSendOtp,
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: AppTheme.starGold,
+                              foregroundColor: AppTheme.deepSpace,
+                              elevation: 4,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(16),
+                              ),
+                            ),
+                            child: _isSubmitting
+                                ? const SizedBox(
+                                    width: 22,
+                                    height: 22,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2.5,
+                                      color: AppTheme.deepSpace,
+                                    ),
+                                  )
+                                : Row(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      Text(
+                                        'Send Verification Code',
+                                        style: GoogleFonts.outfit(
+                                          fontSize: 16,
+                                          fontWeight: FontWeight.w700,
+                                          color: AppTheme.deepSpace,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      const Icon(Icons.arrow_forward_rounded,
+                                          size: 20),
+                                    ],
+                                  ),
+                          ),
+                        ),
+                      ] else ...[
+                        // ── 6-Digit OTP Input ──────────────────────────
+                        Text(
+                          '6-Digit Verification Code',
+                          style: GoogleFonts.outfit(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: AppTheme.textSecondary,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        TextFormField(
+                          controller: _otpController,
+                          keyboardType: TextInputType.number,
+                          maxLength: 6,
+                          textAlign: TextAlign.center,
+                          inputFormatters: [
+                            FilteringTextInputFormatter.digitsOnly,
+                            LengthLimitingTextInputFormatter(6),
+                          ],
+                          style: GoogleFonts.outfit(
+                            color: AppTheme.starGold,
+                            fontSize: 24,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 8,
+                          ),
+                          decoration: _inputDecoration(
+                            hint: '••••••',
+                            icon: Icons.lock_outline_rounded,
+                          ).copyWith(counterText: ''),
+                          onFieldSubmitted: (_) => _handleVerifyOtp(),
+                        ),
+                        const SizedBox(height: 24),
+
+                        // ── Verify OTP Button ──────────────────────────
+                        SizedBox(
+                          width: double.infinity,
+                          height: 54,
+                          child: ElevatedButton(
+                            onPressed: _isSubmitting ? null : _handleVerifyOtp,
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: AppTheme.starGold,
+                              foregroundColor: AppTheme.deepSpace,
+                              elevation: 4,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(16),
+                              ),
+                            ),
+                            child: _isSubmitting
+                                ? const SizedBox(
+                                    width: 22,
+                                    height: 22,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2.5,
+                                      color: AppTheme.deepSpace,
+                                    ),
+                                  )
+                                : Row(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      Text(
+                                        'Verify & Sign In',
+                                        style: GoogleFonts.outfit(
+                                          fontSize: 16,
+                                          fontWeight: FontWeight.w700,
+                                          color: AppTheme.deepSpace,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      const Icon(Icons.verified_outlined,
+                                          size: 20),
+                                    ],
+                                  ),
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+
+                        // ── Resend & Cancel Row ────────────────────────
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            TextButton(
+                              onPressed:
+                                  _isSubmitting ? null : _resetToEmailStep,
+                              child: Text(
+                                'Change Email',
+                                style: GoogleFonts.outfit(
+                                  fontSize: 13,
+                                  color: AppTheme.textSecondary,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            TextButton(
+                              onPressed: (_isSubmitting || _resendCooldown > 0)
+                                  ? null
+                                  : _handleResendOtp,
+                              child: Text(
+                                _resendCooldown > 0
+                                    ? 'Resend in ${_resendCooldown}s'
+                                    : 'Resend Code',
+                                style: GoogleFonts.outfit(
+                                  fontSize: 13,
+                                  color: _resendCooldown > 0
+                                      ? AppTheme.textMuted
+                                      : AppTheme.starGold,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                      const SizedBox(height: 28),
 
                       // ── Privacy / Trust Badge ─────────────────────
                       Center(
@@ -433,7 +566,7 @@ class _AuthScreenState extends State<AuthScreen> {
                             ),
                             const SizedBox(width: 6),
                             Text(
-                              '100% Confidential · Strict Astrological Privacy',
+                              '100% Confidential · Supabase Verified Auth',
                               style: GoogleFonts.outfit(
                                 fontSize: 11,
                                 color: AppTheme.textMuted,

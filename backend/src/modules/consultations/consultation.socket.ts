@@ -21,7 +21,7 @@ export class ConsultationSocketHub {
   private static sessions = new Map<string, ActiveSession>();
   private static prisma = new PrismaClient();
 
-  public static handleConnection(socket: MinimalWebSocket, req: any) {
+  public static handleConnection(socket: MinimalWebSocket, authenticatedUserId: string) {
     let currentSessionId: string | null = null;
 
     socket.on('message', async (raw: string) => {
@@ -30,7 +30,8 @@ export class ConsultationSocketHub {
 
         switch (payload.event) {
           case 'join_consultation': {
-            const { consultationId, userId, expertId, expertName } = payload.data;
+            const { consultationId, expertId, expertName } = payload.data;
+            const userId = authenticatedUserId;
             currentSessionId = consultationId;
 
             // Check user balance in Supabase

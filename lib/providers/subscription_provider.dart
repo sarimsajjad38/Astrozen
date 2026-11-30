@@ -55,6 +55,21 @@ class SubscriptionProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Mirrors an entitlement already verified and stored by the backend.
+  Future<void> applyServerEntitlement({
+    required bool isSubscribed,
+    required String? tier,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    _isSubscribed = isSubscribed;
+    _currentPlan = isSubscribed ? (tier ?? 'vip') : 'free';
+    _expiryDate = null;
+    await prefs.setBool('sub_active', _isSubscribed);
+    await prefs.setString('sub_plan', _currentPlan);
+    await prefs.remove('sub_expiry');
+    notifyListeners();
+  }
+
   bool canAccess(String feature) {
     if (!_isSubscribed) return false;
     if (_expiryDate == null || DateTime.now().isAfter(_expiryDate!)) return false;

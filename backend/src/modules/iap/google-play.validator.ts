@@ -41,10 +41,17 @@ export class GooglePlayValidator {
   }): Promise<VerifyPurchaseResult> {
     const publisher = this.getPublisherClient();
 
-    // In local sandbox or when keys are pending, return simulated validation for development
+    // Purchases must fail closed. A missing service account is a deployment
+    // configuration error, never evidence that a client-side purchase is valid.
     if (!publisher) {
-      console.log('Google Play Service Account credentials not provided; validating via sandbox dev mode.');
-      return this.simulateDevPurchase(params.productId, params.purchaseToken, params.isSubscription ?? false);
+      return {
+        isValid: false,
+        productId: params.productId,
+        purchaseToken: params.purchaseToken,
+        grantedMinutes: 0,
+        isSubscription: params.isSubscription ?? false,
+        message: 'Google Play purchase verification is not configured.',
+      };
     }
 
     try {
@@ -105,28 +112,4 @@ export class GooglePlayValidator {
     }
   }
 
-  private static simulateDevPurchase(productId: string, purchaseToken: string, isSubscription: boolean): VerifyPurchaseResult {
-    let grantedMinutes = 15;
-    let tier = 'Trial';
-
-    if (productId.includes('monthly')) {
-      tier = 'Monthly VIP';
-      grantedMinutes = 45;
-    } else if (productId.includes('annual')) {
-      tier = 'Annual VIP';
-      grantedMinutes = 120;
-    }
-
-    return {
-      isValid: true,
-      orderId: `DEV_GPA.${Math.floor(1000 + Math.random() * 9000)}-${Math.floor(1000 + Math.random() * 9000)}`,
-      purchaseState: 0,
-      productId,
-      purchaseToken,
-      grantedMinutes,
-      isSubscription,
-      tier,
-      message: 'Verified successfully in development environment',
-    };
-  }
 }

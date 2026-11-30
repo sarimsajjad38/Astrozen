@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:provider/provider.dart';
 import '../../core/theme/app_theme.dart';
+import '../../providers/auth_provider.dart';
 import '../../widgets/common/star_background.dart';
 import 'dart:math' as math;
 
@@ -48,7 +50,17 @@ class _SplashScreenState extends State<SplashScreen>
     _scaleController.forward();
 
     Future.delayed(const Duration(seconds: 3), () {
-      if (mounted) context.go('/onboarding');
+      if (!mounted) return;
+      final auth = context.read<AuthProvider>();
+      if (auth.isLoggedIn) {
+        if (auth.hasCompletedHoroscopeProfile) {
+          context.go('/home');
+        } else {
+          context.go('/horoscope-registration');
+        }
+      } else {
+        context.go('/onboarding');
+      }
     });
   }
 

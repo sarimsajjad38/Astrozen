@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import '../core/config/supabase_config.dart';
 import 'ai_astrology_service.dart';
 import 'vedic_astronomy_engine.dart';
 
@@ -256,22 +258,27 @@ class AstrozenApiService {
         base64Img = base64Encode(bytes);
       }
 
-      final response = await http
-          .post(
-            uri,
-            headers: {'Content-Type': 'application/json'},
-            body: jsonEncode({
-              'name': name,
-              'dob': dob,
-              'time': time,
-              'place': place,
-              'handSide': handSide,
-              'imageBase64': base64Img,
-            }),
-          )
-          .timeout(const Duration(seconds: 25));
+      final response = await _sendWithAuthRetry(
+        (token) => http
+            .post(
+              uri,
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': 'Bearer $token',
+              },
+              body: jsonEncode({
+                'name': name,
+                'dob': dob,
+                'time': time,
+                'place': place,
+                'handSide': handSide,
+                'imageBase64': base64Img,
+              }),
+            )
+            .timeout(const Duration(seconds: 25)),
+      );
 
-      if (response.statusCode == 200) {
+      if (response != null && response.statusCode == 200) {
         final decoded = jsonDecode(response.body);
         if (decoded['success'] == true && decoded['data'] != null) {
           return RoyalAstrologyReading.fromMap(decoded['data']);
@@ -300,19 +307,24 @@ class AstrozenApiService {
     try {
       final baseUrl = await getBaseUrl();
       final uri = Uri.parse('$baseUrl/api/v1/ai/astrologer-chat');
-      final response = await http
-          .post(
-            uri,
-            headers: {'Content-Type': 'application/json'},
-            body: jsonEncode({
-              'expertName': expertName,
-              'expertSpec': expertSpec,
-              'message': message,
-            }),
-          )
-          .timeout(const Duration(seconds: 5));
+      final response = await _sendWithAuthRetry(
+        (token) => http
+            .post(
+              uri,
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': 'Bearer $token',
+              },
+              body: jsonEncode({
+                'expertName': expertName,
+                'expertSpec': expertSpec,
+                'message': message,
+              }),
+            )
+            .timeout(const Duration(seconds: 5)),
+      );
 
-      if (response.statusCode == 200) {
+      if (response != null && response.statusCode == 200) {
         final decoded = jsonDecode(response.body);
         if (decoded['reply'] != null) {
           return decoded['reply'] as String;
@@ -330,128 +342,144 @@ class AstrozenApiService {
     required bool isSubscription,
     String? userId,
   }) async {
+    final token = await getToken();
+    if (token == null) {
+      return {
+        'isValid': false,
+        'error': 'Authentication required to verify purchase.',
+      };
+    }
+
     try {
       final baseUrl = await getBaseUrl();
       final uri = Uri.parse('$baseUrl/api/v1/iap/verify-purchase');
       final response = await http
           .post(
             uri,
-            headers: {'Content-Type': 'application/json'},
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $token',
+            },
             body: jsonEncode({
-              'userId': userId,
               'productId': productId,
               'purchaseToken': purchaseToken,
               'isSubscription': isSubscription,
             }),
           )
-          .timeout(const Duration(seconds: 8));
+          .timeout(const Duration(seconds: 10));
 
       if (response.statusCode == 200) {
         final decoded = jsonDecode(response.body);
-        return Map<String, dynamic>.from(decoded['data'] ?? {});
+        final result = Map<String, dynamic>.from(decoded['data'] ?? {});
+        if (decoded['user'] is Map) {
+          result['user'] = Map<String, dynamic>.from(decoded['user']);
+        }
+        return result;
       }
-    } catch (_) {}
-
-    return {
-      'isValid': true,
-      'productId': productId,
-      'tier': isSubscription ? 'VIP Pass' : 'Trial',
-    };
+      return {
+        'isValid': false,
+        'error': 'Server verification failed (HTTP ${response.statusCode}).',
+      };
+    } catch (e) {
+      return {
+        'isValid': false,
+        'error': 'Network error verifying purchase: $e',
+      };
+    }
   }
 
-  // ── Authentication & User Profiles ──────────────────────────────────────────
+  // ── Authentication & User Profiles (Supabase Token Authority) ───────────────
 
-  static Future<String?> getToken() async {
-    final prefs = await SharedPreferences.getInstance();
-    return prefs.getString('jwt_token');
+  static Future<String?> getToken({bool forceRefresh = false}) async {
+    if (!SupabaseConfig.isConfigured) return null;
+    try {
+      final client = Supabase.instance.client;
+      var session = client.auth.currentSession;
+      if (session == null) return null;
+
+      if (forceRefresh || session.isExpired) {
+        final refreshed = await client.auth.refreshSession();
+        session = refreshed.session;
+      }
+      return session?.accessToken;
+    } catch (_) {
+      return null;
+    }
   }
 
-  static Future<void> setToken(String token) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('jwt_token', token);
+  static Future<http.Response?> _sendWithAuthRetry(
+    Future<http.Response> Function(String token) requestFn,
+  ) async {
+    final token = await getToken();
+    if (token == null) return null;
+
+    var response = await requestFn(token);
+    if (response.statusCode == 401) {
+      final freshToken = await getToken(forceRefresh: true);
+      if (freshToken != null && freshToken != token) {
+        response = await requestFn(freshToken);
+      }
+    }
+    return response;
   }
 
-  /// Instant guest authentication for new app users.
-  static Future<Map<String, dynamic>?> anonymousLogin({
+  /// Synchronizes the authenticated Supabase user with the AstroZen backend.
+  static Future<Map<String, dynamic>?> syncUserProfile({
     String? displayName,
     String? zodiacSign,
   }) async {
-    try {
-      final baseUrl = await getBaseUrl();
-      final uri = Uri.parse('$baseUrl/api/v1/auth/anonymous');
-      final response = await http
+    final baseUrl = await getBaseUrl();
+    final uri = Uri.parse('$baseUrl/api/v1/auth/sync');
+
+    final body = <String, dynamic>{};
+    if (displayName != null && displayName.trim().isNotEmpty) {
+      body['displayName'] = displayName.trim();
+    }
+    if (zodiacSign != null && zodiacSign.trim().isNotEmpty) {
+      body['zodiacSign'] = zodiacSign.trim();
+    }
+
+    final response = await _sendWithAuthRetry(
+      (token) => http
           .post(
-            uri,
-            headers: {'Content-Type': 'application/json'},
-            body: jsonEncode({
-              'displayName': displayName ?? 'Cosmic Seeker',
-              'zodiacSign': zodiacSign ?? 'Scorpio',
-            }),
-          )
-          .timeout(const Duration(seconds: 6));
-
-      if (response.statusCode == 200) {
-        final decoded = jsonDecode(response.body);
-        if (decoded['token'] != null) {
-          await setToken(decoded['token'] as String);
-          return decoded;
-        }
-      }
-    } catch (_) {}
-    return null;
-  }
-
-  /// Logs in or registers with Phone number or Email.
-  static Future<Map<String, dynamic>?> login({
-    required String identifier,
-    String? displayName,
-    String? zodiacSign,
-  }) async {
-    try {
-      final baseUrl = await getBaseUrl();
-      final uri = Uri.parse('$baseUrl/api/v1/auth/login');
-      final response = await http
-          .post(
-            uri,
-            headers: {'Content-Type': 'application/json'},
-            body: jsonEncode({
-              'identifier': identifier,
-              'displayName': displayName,
-              'zodiacSign': zodiacSign,
-            }),
-          )
-          .timeout(const Duration(seconds: 6));
-
-      if (response.statusCode == 200) {
-        final decoded = jsonDecode(response.body);
-        if (decoded['token'] != null) {
-          await setToken(decoded['token'] as String);
-          return decoded;
-        }
-      }
-    } catch (_) {}
-    return null;
-  }
-
-  /// Fetches authenticated user profile and live wallet minutes from Supabase.
-  static Future<Map<String, dynamic>?> getUserProfile() async {
-    try {
-      final token = await getToken();
-      if (token == null) return null;
-
-      final baseUrl = await getBaseUrl();
-      final uri = Uri.parse('$baseUrl/api/v1/users/me');
-      final response = await http
-          .get(
             uri,
             headers: {
               'Content-Type': 'application/json',
               'Authorization': 'Bearer $token',
             },
+            body: jsonEncode(body),
           )
-          .timeout(const Duration(seconds: 5));
+          .timeout(const Duration(seconds: 8)),
+    );
 
-      if (response.statusCode == 200) {
+    if (response == null) return null;
+    if (response.statusCode == 200) {
+      final decoded = jsonDecode(response.body);
+      return decoded['user'] != null
+          ? Map<String, dynamic>.from(decoded['user'])
+          : null;
+    }
+    throw Exception('Profile sync failed with status ${response.statusCode}');
+  }
+
+  /// Fetches authenticated user profile and live wallet minutes from backend.
+  static Future<Map<String, dynamic>?> getUserProfile() async {
+    try {
+      final baseUrl = await getBaseUrl();
+      final uri = Uri.parse('$baseUrl/api/v1/users/me');
+      final response = await _sendWithAuthRetry(
+        (token) => http
+            .get(
+              uri,
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': 'Bearer $token',
+              },
+            )
+            .timeout(const Duration(seconds: 6)),
+      );
+
+      if (response != null && response.statusCode == 200) {
         final decoded = jsonDecode(response.body);
         return decoded['user'] != null
             ? Map<String, dynamic>.from(decoded['user'])
@@ -461,32 +489,35 @@ class AstrozenApiService {
     return null;
   }
 
-  /// Updates user profile on Supabase.
+  /// Updates user profile on backend.
   static Future<bool> updateUserProfile({
     String? displayName,
     String? zodiacSign,
   }) async {
     try {
-      final token = await getToken();
-      if (token == null) return false;
-
       final baseUrl = await getBaseUrl();
       final uri = Uri.parse('$baseUrl/api/v1/users/me');
-      final response = await http
-          .put(
-            uri,
-            headers: {
-              'Content-Type': 'application/json',
-              'Authorization': 'Bearer $token',
-            },
-            body: jsonEncode({
-              'displayName': displayName,
-              'zodiacSign': zodiacSign,
-            }),
-          )
-          .timeout(const Duration(seconds: 5));
+      final body = <String, dynamic>{};
+      if (displayName != null && displayName.trim().isNotEmpty) {
+        body['displayName'] = displayName.trim();
+      }
+      if (zodiacSign != null && zodiacSign.trim().isNotEmpty) {
+        body['zodiacSign'] = zodiacSign.trim();
+      }
+      final response = await _sendWithAuthRetry(
+        (token) => http
+            .put(
+              uri,
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': 'Bearer $token',
+              },
+              body: jsonEncode(body),
+            )
+            .timeout(const Duration(seconds: 6)),
+      );
 
-      return response.statusCode == 200;
+      return response != null && response.statusCode == 200;
     } catch (_) {}
     return false;
   }

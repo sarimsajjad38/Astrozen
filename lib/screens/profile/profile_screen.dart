@@ -366,10 +366,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                   ),
                                   const SizedBox(height: 3),
                                   Text(
-                                    auth.userPhone != null &&
-                                            auth.userPhone!.isNotEmpty
-                                        ? '+91 ${auth.userPhone}'
-                                        : 'Guest User',
+                                    (auth.userEmail != null &&
+                                            auth.userEmail!.isNotEmpty)
+                                        ? auth.userEmail!
+                                        : 'Authenticated Seeker',
                                     style: GoogleFonts.outfit(
                                       fontSize: 13,
                                       color: AppTheme.textSecondary,

@@ -1,33 +1,53 @@
 import Fastify from 'fastify';
 import websocket from '@fastify/websocket';
+import rateLimit from '@fastify/rate-limit';
+import { z } from 'zod';
 import corsPlugin from './plugins/cors.plugin.js';
 import swaggerPlugin from './plugins/swagger.plugin.js';
-import authPlugin from './plugins/auth.plugin.js';
+import authPlugin, { JwtVerificationOptions } from './plugins/auth.plugin.js';
 import { AuthService } from './modules/auth/auth.service.js';
 import { NotificationService } from './modules/notifications/notification.service.js';
 import { VedicAstronomyEngine } from './modules/astrology/ephemeris.engine.js';
 import { AiAstrologyService } from './modules/ai/ai.service.js';
-import { GooglePlayValidator } from './modules/iap/google-play.validator.js';
 import { IapService } from './modules/iap/iap.service.js';
 import { ConsultationSocketHub } from './modules/consultations/consultation.socket.js';
+import { env } from './config/env.js';
 
-export async function buildServer() {
+const syncProfileSchema = z.object({
+  displayName: z.string().max(100).optional(),
+  zodiacSign: z.string().max(40).optional(),
+});
+
+const updateProfileSchema = z.object({
+  displayName: z.string().min(1).max(100).optional(),
+  zodiacSign: z.string().min(1).max(40).optional(),
+});
+
+export async function buildServer(options?: { jwtOptions?: JwtVerificationOptions }) {
   const server = Fastify({
     bodyLimit: 30 * 1024 * 1024, // 30 MB payload limit for high-resolution palm photos
-    logger: {
-      level: 'info',
-      transport: {
-        target: 'pino-pretty',
-        options: { colorize: true },
-      },
-    },
+    logger:
+      process.env.NODE_ENV === 'test'
+        ? false
+        : {
+            level: 'info',
+            transport: {
+              target: 'pino-pretty',
+              options: { colorize: true },
+            },
+          },
   });
 
   // Register core plugins
   await server.register(corsPlugin);
   await server.register(swaggerPlugin);
   await server.register(websocket);
-  await server.register(authPlugin);
+  await server.register(rateLimit, {
+    global: true,
+    max: 100,
+    timeWindow: '1 minute',
+  });
+  await server.register(authPlugin, { jwtOptions: options?.jwtOptions });
 
   // ── Root & Health Check ─────────────────────────────────────────────────────
   server.get('/', async () => ({
@@ -50,44 +70,39 @@ export async function buildServer() {
     timestamp: new Date().toISOString(),
   }));
 
-  // ── Authentication & User Profiles ──────────────────────────────────────────
-  server.post('/api/v1/auth/anonymous', async (req, reply) => {
-    const body = (req.body as any) || {};
-    const user = await AuthService.getOrCreateUser({
-      displayName: body.displayName || 'Cosmic Seeker',
-      zodiacSign: body.zodiacSign || 'Scorpio',
-    });
+  // ── Authentication & User Profiles (Supabase Verified) ──────────────────────
+  server.post(
+    '/api/v1/auth/sync',
+    {
+      preHandler: [server.authenticateTokenOnly],
+      config: {
+        rateLimit: {
+          max: 20,
+          timeWindow: '1 minute',
+        },
+      },
+    },
+    async (req, reply) => {
+      const parsedBody = syncProfileSchema.safeParse(req.body ?? {});
+      if (!parsedBody.success) {
+        return reply.status(400).send({
+          success: false,
+          error: 'ValidationError',
+          details: parsedBody.error.flatten().fieldErrors,
+        });
+      }
 
-    const token = server.jwt.sign({
-      userId: user.id,
-      role: 'user',
-    });
+      const { supabaseUserId, email } = req.authUser;
+      const user = await AuthService.syncSupabaseUser({
+        supabaseAuthId: supabaseUserId,
+        email,
+        displayName: parsedBody.data.displayName,
+        zodiacSign: parsedBody.data.zodiacSign,
+      });
 
-    return reply.send({ success: true, token, user });
-  });
-
-  server.post('/api/v1/auth/login', async (req, reply) => {
-    const body = (req.body as any) || {};
-    const { identifier, displayName, zodiacSign } = body;
-    if (!identifier) {
-      return reply.status(400).send({ error: 'identifier (email or phone) is required' });
+      return reply.send({ success: true, user });
     }
-
-    const user = await AuthService.getOrCreateUser({
-      identifier,
-      displayName,
-      zodiacSign,
-    });
-
-    const token = server.jwt.sign({
-      userId: user.id,
-      email: user.email || undefined,
-      phone: user.phone || undefined,
-      role: 'user',
-    });
-
-    return reply.send({ success: true, token, user });
-  });
+  );
 
   server.get('/api/v1/users/me', { preHandler: [server.authenticate] }, async (req, reply) => {
     const { userId } = req.user;
@@ -100,10 +115,17 @@ export async function buildServer() {
 
   server.put('/api/v1/users/me', { preHandler: [server.authenticate] }, async (req, reply) => {
     const { userId } = req.user;
-    const body = (req.body as any) || {};
+    const parsedBody = updateProfileSchema.safeParse(req.body ?? {});
+    if (!parsedBody.success) {
+      return reply.status(400).send({
+        success: false,
+        error: 'ValidationError',
+        details: parsedBody.error.flatten().fieldErrors,
+      });
+    }
     const updated = await AuthService.updateUserProfile(userId, {
-      displayName: body.displayName,
-      zodiacSign: body.zodiacSign,
+      displayName: parsedBody.data.displayName,
+      zodiacSign: parsedBody.data.zodiacSign,
     });
     return reply.send({ success: true, user: updated });
   });
@@ -165,6 +187,9 @@ export async function buildServer() {
   });
 
   server.post('/api/v1/notifications/daily-horoscope/trigger', async (req, reply) => {
+    if (!env.INTERNAL_CRON_SECRET || req.headers['x-cron-secret'] !== env.INTERNAL_CRON_SECRET) {
+      return reply.status(403).send({ error: 'Forbidden' });
+    }
     const count = await NotificationService.triggerDailyHoroscopeBroadcast();
     return reply.send({ success: true, broadcastCount: count, message: `Dispatched daily Gemini horoscope to ${count} seekers` });
   });
@@ -220,7 +245,10 @@ export async function buildServer() {
   });
 
   // ── Gemini AI Services ──────────────────────────────────────────────────────
-  server.post('/api/v1/ai/palm-reading', async (req, reply) => {
+  server.post('/api/v1/ai/palm-reading', {
+    preHandler: [server.authenticate],
+    config: { rateLimit: { max: 10, timeWindow: '1 minute' } },
+  }, async (req, reply) => {
     const body = (req.body as any) || {};
     const { name, dob, time, place, imageBase64, handSide } = body;
     const reading = await AiAstrologyService.generateRoyalReading({
@@ -234,7 +262,10 @@ export async function buildServer() {
     return reply.send({ success: true, data: reading });
   });
 
-  server.post('/api/v1/ai/astrologer-chat', async (req, reply) => {
+  server.post('/api/v1/ai/astrologer-chat', {
+    preHandler: [server.authenticate],
+    config: { rateLimit: { max: 30, timeWindow: '1 minute' } },
+  }, async (req, reply) => {
     const body = (req.body as any) || {};
     const { expertName, expertSpec, message, history } = body;
     if (!message) {
@@ -250,15 +281,15 @@ export async function buildServer() {
   });
 
   // ── Google Play In-App Billing (IAP) ─────────────────────────────────────────
-  server.post('/api/v1/iap/verify-purchase', async (req, reply) => {
+  server.post('/api/v1/iap/verify-purchase', { preHandler: [server.authenticate] }, async (req, reply) => {
     const body = (req.body as any) || {};
-    const { userId, packageName, productId, purchaseToken, isSubscription } = body;
+    const { packageName, productId, purchaseToken, isSubscription } = body;
     if (!productId || !purchaseToken) {
       return reply.status(400).send({ error: 'productId and purchaseToken are required' });
     }
 
     const verification = await IapService.processAndRecordPurchase({
-      userId: userId || 'anonymous',
+      userId: req.user.userId,
       packageName: packageName || 'com.example.astrozen',
       productId,
       purchaseToken,
@@ -269,8 +300,8 @@ export async function buildServer() {
   });
 
   // ── Realtime Consultations WebSocket ────────────────────────────────────────
-  server.get('/ws/consultation', { websocket: true }, (socket, req) => {
-    ConsultationSocketHub.handleConnection(socket, req);
+  server.get('/ws/consultation', { websocket: true, preValidation: [server.authenticate] }, (socket, req) => {
+    ConsultationSocketHub.handleConnection(socket, req.user.userId);
   });
 
   return server;

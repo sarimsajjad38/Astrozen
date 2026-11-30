@@ -24,5 +24,7 @@ services:
         sync: false
       - key: SUPABASE_JWT_SECRET
         sync: false
+      - key: INTERNAL_CRON_SECRET
+        sync: false
       - key: GOOGLE_PLAY_PACKAGE_NAME
         value: com.astrozen.astrozen
