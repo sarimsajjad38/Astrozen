@@ -427,6 +427,7 @@ class AstrozenApiService {
   static Future<Map<String, dynamic>?> syncUserProfile({
     String? displayName,
     String? zodiacSign,
+    String? avatarUrl,
   }) async {
     final baseUrl = await getBaseUrl();
     final uri = Uri.parse('$baseUrl/api/v1/auth/sync');
@@ -437,6 +438,9 @@ class AstrozenApiService {
     }
     if (zodiacSign != null && zodiacSign.trim().isNotEmpty) {
       body['zodiacSign'] = zodiacSign.trim();
+    }
+    if (avatarUrl != null && avatarUrl.trim().isNotEmpty) {
+      body['avatarUrl'] = avatarUrl.trim();
     }
 
     final response = await _sendWithAuthRetry(

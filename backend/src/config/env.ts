@@ -14,6 +14,11 @@ const envSchema = z.object({
     .optional()
     .default('')
     .transform((v) => v.trim().replace(/\/+$/, '')),
+  SUPABASE_JWKS_URL: z
+    .string()
+    .optional()
+    .default('')
+    .transform((v) => v.trim()),
   SUPABASE_JWT_SECRET: z.string().optional().default(''),
   GEMINI_API_KEY: z.string().optional().default(''),
   GOOGLE_PLAY_SERVICE_ACCOUNT_EMAIL: z.string().optional().default(''),

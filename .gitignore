@@ -50,6 +50,7 @@ app.*.map.json
 *.env
 .env*
 !.env.example
+env.json
 backend/.env
 
 # Node / Backend

@@ -13,10 +13,12 @@ export class AuthService {
     email?: string;
     displayName?: string;
     zodiacSign?: string;
+    avatarUrl?: string;
   }) {
     const cleanEmail = params.email?.trim().toLowerCase() || undefined;
     const cleanName = params.displayName?.trim() || undefined;
     const cleanZodiac = params.zodiacSign?.trim() || undefined;
+    const cleanAvatar = params.avatarUrl?.trim() || undefined;
 
     return this.prisma.$transaction(async (tx) => {
       const existing = await tx.user.findUnique({
@@ -28,6 +30,7 @@ export class AuthService {
           email?: string;
           displayName?: string;
           zodiacSign?: string;
+          avatarUrl?: string;
         } = {};
 
         if (cleanEmail && cleanEmail !== existing.email) {
@@ -38,6 +41,9 @@ export class AuthService {
         }
         if (cleanZodiac && cleanZodiac.length > 0) {
           updateData.zodiacSign = cleanZodiac;
+        }
+        if (cleanAvatar && cleanAvatar.length > 0) {
+          updateData.avatarUrl = cleanAvatar;
         }
 
         if (Object.keys(updateData).length > 0) {
@@ -55,6 +61,7 @@ export class AuthService {
           supabaseAuthId: params.supabaseAuthId,
           email: cleanEmail,
           displayName: cleanName || 'Cosmic Seeker',
+          avatarUrl: cleanAvatar,
           zodiacSign: cleanZodiac || 'Scorpio',
           walletMinutes: 5,
           walletCoins: 0.0,

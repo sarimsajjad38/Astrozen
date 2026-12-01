@@ -1,12 +1,10 @@
-/// Environment-driven Supabase configuration for AstroZen.
+/// Environment-driven Supabase and Google OAuth configuration for AstroZen.
 ///
 /// Pass credentials at build/run time using `--dart-define` or `--dart-define-from-file`:
 /// ```bash
-/// flutter run \
-///   --dart-define=SUPABASE_URL=https://your-project.supabase.co \
-///   --dart-define=SUPABASE_ANON_KEY=your-anon-key
+/// flutter run --dart-define-from-file=env.json
 /// ```
-/// Never include the Supabase service-role key in the Flutter client.
+/// Never include the Supabase service-role key or Google Web Client Secret in Flutter.
 class SupabaseConfig {
   static const String supabaseUrl = String.fromEnvironment(
     'SUPABASE_URL',
@@ -18,8 +16,16 @@ class SupabaseConfig {
     defaultValue: '',
   );
 
+  static const String googleWebClientId = String.fromEnvironment(
+    'GOOGLE_WEB_CLIENT_ID',
+    defaultValue: '',
+  );
+
   static bool get isConfigured =>
       supabaseUrl.trim().isNotEmpty &&
       supabaseAnonKey.trim().isNotEmpty &&
       supabaseUrl.startsWith('https://');
+
+  static bool get isGoogleOAuthConfigured =>
+      isConfigured && googleWebClientId.trim().isNotEmpty;
 }

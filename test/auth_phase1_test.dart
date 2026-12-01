@@ -10,36 +10,17 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  group('Phase 1 — Email Validation & Config', () {
-    test('normalizeEmail trims and lowercases email', () {
-      expect(
-        AuthProvider.normalizeEmail('  User.Name+Astro@Example.COM  '),
-        'user.name+astro@example.com',
-      );
-    });
-
-    test('isValidEmail rejects empty and malformed emails', () {
-      expect(AuthProvider.isValidEmail(''), isFalse);
-      expect(AuthProvider.isValidEmail('   '), isFalse);
-      expect(AuthProvider.isValidEmail('notanemail'), isFalse);
-      expect(AuthProvider.isValidEmail('user@'), isFalse);
-      expect(AuthProvider.isValidEmail('@domain.com'), isFalse);
-      expect(AuthProvider.isValidEmail('9876543210'), isFalse);
-    });
-
-    test('isValidEmail accepts valid emails', () {
-      expect(AuthProvider.isValidEmail('seeker@gmail.com'), isTrue);
-      expect(AuthProvider.isValidEmail('  Astro.User@Domain.co.in '), isTrue);
-    });
-
+  group('Google OAuth Config', () {
     test('SupabaseConfig does not hardcode production secrets', () {
       expect(SupabaseConfig.supabaseAnonKey, isEmpty);
       expect(SupabaseConfig.supabaseUrl, isEmpty);
+      expect(SupabaseConfig.googleWebClientId, isEmpty);
       expect(SupabaseConfig.isConfigured, isFalse);
+      expect(SupabaseConfig.isGoogleOAuthConfigured, isFalse);
     });
   });
 
-  group('Phase 1 — AuthProvider State & Logout', () {
+  group('AuthProvider Google OAuth State & Logout', () {
     test('init does not create guest account when no Supabase session exists',
         () async {
       SharedPreferences.setMockInitialValues({});
@@ -52,20 +33,12 @@ void main() {
       expect(auth.userId, isNull);
     });
 
-    test('sendEmailOtp throws AuthException on invalid email', () async {
+    test('signInWithGoogle throws AuthException when Supabase is unconfigured',
+        () async {
       SharedPreferences.setMockInitialValues({});
       final auth = AuthProvider();
       await expectLater(
-        () => auth.sendEmailOtp('invalid-email'),
-        throwsA(isA<AuthException>()),
-      );
-    });
-
-    test('verifyEmailOtp rejects non-6-digit OTP', () async {
-      SharedPreferences.setMockInitialValues({});
-      final auth = AuthProvider();
-      await expectLater(
-        () => auth.verifyEmailOtp(email: 'user@example.com', otp: '123'),
+        () => auth.signInWithGoogle(),
         throwsA(isA<AuthException>()),
       );
     });
@@ -76,7 +49,7 @@ void main() {
         'userId': 'user-123',
         'userEmail': 'seeker@example.com',
         'userName': 'Sarin',
-        'jwt_token': 'stale-token',
+        'avatarUrl': 'https://lh3.googleusercontent.com/a/example',
         'api_base_url': 'https://custom-backend.example.com',
         'app_theme_mode': 'dark',
       });
@@ -89,7 +62,7 @@ void main() {
       expect(prefs.getString('userId'), isNull);
       expect(prefs.getString('userEmail'), isNull);
       expect(prefs.getString('userName'), isNull);
-      expect(prefs.getString('jwt_token'), isNull);
+      expect(prefs.getString('avatarUrl'), isNull);
 
       // Non-user settings must remain intact
       expect(
@@ -101,8 +74,8 @@ void main() {
     });
   });
 
-  group('Phase 1 — AuthScreen UI & Validation', () {
-    testWidgets('shows validation error on empty or invalid email',
+  group('AuthScreen UI — Google OAuth Only', () {
+    testWidgets('shows ONLY Continue with Google and no email/password/guest',
         (WidgetTester tester) async {
       SharedPreferences.setMockInitialValues({});
       final auth = AuthProvider();
@@ -117,19 +90,12 @@ void main() {
         ),
       );
 
-      // Empty email submit
-      await tester.tap(find.text('Send Verification Code'));
       await tester.pump(const Duration(milliseconds: 200));
-      expect(find.text('Please enter your email address'), findsOneWidget);
 
-      // Invalid email submit
-      await tester.enterText(
-        find.widgetWithText(TextFormField, 'e.g. seeker@gmail.com'),
-        'invalid-email',
-      );
-      await tester.tap(find.text('Send Verification Code'));
-      await tester.pump(const Duration(milliseconds: 200));
-      expect(find.text('Please enter a valid email address'), findsOneWidget);
+      expect(find.text('Continue with Google'), findsOneWidget);
+      expect(find.text('Send Verification Code'), findsNothing);
+      expect(find.text('Skip for now · Explore as Guest'), findsNothing);
+      expect(find.byType(TextFormField), findsNothing);
     });
   });
 }

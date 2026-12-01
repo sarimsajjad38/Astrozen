@@ -72,7 +72,8 @@ class SubscriptionProvider extends ChangeNotifier {
 
   bool canAccess(String feature) {
     if (!_isSubscribed) return false;
-    if (_expiryDate == null || DateTime.now().isAfter(_expiryDate!)) return false;
-    return true;
+    // Server-verified entitlements may not include a client expiry timestamp.
+    // In that case, the backend remains the authority for protected actions.
+    return _expiryDate == null || DateTime.now().isBefore(_expiryDate!);
   }
 }

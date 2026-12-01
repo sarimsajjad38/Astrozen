@@ -42,8 +42,11 @@ export interface JwtVerificationOptions {
 let cachedJwksUrl: string | null = null;
 let cachedJwks: ReturnType<typeof createRemoteJWKSet> | null = null;
 
-function getJwks(supabaseUrl: string) {
-  const jwksUrl = `${supabaseUrl}/auth/v1/.well-known/jwks.json`;
+function getJwks(supabaseUrl: string, explicitJwksUrl?: string) {
+  const jwksUrl =
+    explicitJwksUrl && explicitJwksUrl.trim().length > 0
+      ? explicitJwksUrl.trim()
+      : `${supabaseUrl}/auth/v1/.well-known/jwks.json`;
   if (cachedJwks && cachedJwksUrl === jwksUrl) {
     return cachedJwks;
   }
@@ -87,7 +90,7 @@ export async function verifySupabaseAccessToken(
     if (!supabaseUrl && !options?.jwksResolver) {
       throw new Error('Asymmetric token received but SUPABASE_URL is not configured');
     }
-    const jwks = options?.jwksResolver ?? getJwks(supabaseUrl);
+    const jwks = options?.jwksResolver ?? getJwks(supabaseUrl, env.SUPABASE_JWKS_URL);
     const { payload } = await jwtVerify(token, jwks, {
       algorithms: [alg],
       audience: 'authenticated',

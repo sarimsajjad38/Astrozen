@@ -16,6 +16,7 @@ import { env } from './config/env.js';
 const syncProfileSchema = z.object({
   displayName: z.string().max(100).optional(),
   zodiacSign: z.string().max(40).optional(),
+  avatarUrl: z.string().url().max(500).optional(),
 });
 
 const updateProfileSchema = z.object({
@@ -98,6 +99,7 @@ export async function buildServer(options?: { jwtOptions?: JwtVerificationOption
         email,
         displayName: parsedBody.data.displayName,
         zodiacSign: parsedBody.data.zodiacSign,
+        avatarUrl: parsedBody.data.avatarUrl,
       });
 
       return reply.send({ success: true, user });

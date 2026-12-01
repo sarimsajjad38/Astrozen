@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../core/config/supabase_config.dart';
@@ -11,7 +12,7 @@ class AuthProvider extends ChangeNotifier {
     'supabaseUserId',
     'userEmail',
     'userName',
-    'userPhone',
+    'avatarUrl',
     'userZodiac',
     'userDob',
     'userTob',
@@ -22,13 +23,13 @@ class AuthProvider extends ChangeNotifier {
     'walletMinutes',
     'isSubscribed',
     'subscriptionTier',
-    'jwt_token',
     'astrozen_local_notifs',
   ];
 
   final SupabaseClient? _injectedClient;
   StreamSubscription<AuthState>? _authSub;
 
+  bool _googleInitialized = false;
   bool _isLoading = false;
   bool _profileSyncPending = false;
   String? _lastError;
@@ -39,6 +40,7 @@ class AuthProvider extends ChangeNotifier {
   String? _userId;
   String? _userEmail;
   String? _userName;
+  String? _avatarUrl;
   String? _userZodiac;
   String? _userDob;
   String? _userTob;
@@ -77,6 +79,7 @@ class AuthProvider extends ChangeNotifier {
   String? get supabaseUserId => _currentUser?.id;
   String? get userEmail => _userEmail ?? _currentUser?.email;
   String? get userName => _userName;
+  String? get avatarUrl => _avatarUrl;
   String? get userZodiac => _userZodiac;
   String? get userDob => _userDob;
   String? get userTob => _userTob;
@@ -89,23 +92,12 @@ class AuthProvider extends ChangeNotifier {
   String? get subscriptionTier => _subscriptionTier;
   Map<String, dynamic>? get userBirthDetails => _userBirthDetails;
 
-  static String normalizeEmail(String email) => email.trim().toLowerCase();
-
-  static bool isValidEmail(String email) {
-    final normalized = normalizeEmail(email);
-    final emailRegex = RegExp(
-      r"^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$",
-    );
-    return emailRegex.hasMatch(normalized);
-  }
-
   Future<void> init() async {
     final prefs = await SharedPreferences.getInstance();
     await _loadCachedProfile(prefs);
 
     final client = _client;
     if (client != null) {
-      // Listen to Supabase auth state lifecycle events
       await _authSub?.cancel();
       _authSub = client.auth.onAuthStateChange.listen(_handleAuthStateChange);
 
@@ -124,27 +116,45 @@ class AuthProvider extends ChangeNotifier {
 
       if (_session != null && _currentUser != null) {
         _userEmail = _currentUser!.email;
+        _extractMetadataFromSupabaseUser(_currentUser!);
         await prefs.setString('supabaseUserId', _currentUser!.id);
         if (_userEmail != null) {
           await prefs.setString('userEmail', _userEmail!);
         }
         notifyListeners();
-        // Synchronize profile with backend without blocking app launch
         unawaited(syncBackendProfile());
         return;
       }
     }
 
-    // No valid Supabase session — ensure authenticated state is cleared
     _session = null;
     _currentUser = null;
     notifyListeners();
+  }
+
+  void _extractMetadataFromSupabaseUser(User user) {
+    final meta = user.userMetadata ?? const <String, dynamic>{};
+    final metaName =
+        (meta['full_name'] ?? meta['name'])?.toString().trim();
+    final metaAvatar =
+        (meta['avatar_url'] ?? meta['picture'])?.toString().trim();
+    if ((_userName == null || _userName!.isEmpty) &&
+        metaName != null &&
+        metaName.isNotEmpty) {
+      _userName = metaName;
+    }
+    if ((_avatarUrl == null || _avatarUrl!.isEmpty) &&
+        metaAvatar != null &&
+        metaAvatar.isNotEmpty) {
+      _avatarUrl = metaAvatar;
+    }
   }
 
   Future<void> _loadCachedProfile(SharedPreferences prefs) async {
     _userId = prefs.getString('userId');
     _userEmail = prefs.getString('userEmail');
     _userName = prefs.getString('userName');
+    _avatarUrl = prefs.getString('avatarUrl');
     _userZodiac = prefs.getString('userZodiac');
     _userDob = prefs.getString('userDob');
     _userTob = prefs.getString('userTob');
@@ -180,8 +190,10 @@ class AuthProvider extends ChangeNotifier {
       case AuthChangeEvent.signedIn:
       case AuthChangeEvent.tokenRefreshed:
       case AuthChangeEvent.userUpdated:
-      case AuthChangeEvent.passwordRecovery:
         _userEmail = _currentUser?.email;
+        if (_currentUser != null) {
+          _extractMetadataFromSupabaseUser(_currentUser!);
+        }
         if (event == AuthChangeEvent.signedIn) {
           unawaited(syncBackendProfile());
         }
@@ -197,60 +209,21 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
-  Future<void> sendEmailOtp(String email, {String? name}) async {
-    final normalized = normalizeEmail(email);
-    if (!isValidEmail(normalized)) {
-      throw const AuthException('Please enter a valid email address.');
-    }
-
-    final client = _client;
-    if (client == null) {
-      throw const AuthException(
-        'Supabase is not configured. Provide SUPABASE_URL and SUPABASE_ANON_KEY.',
-      );
-    }
-
-    _setLoading(true);
-    _lastError = null;
-
-    try {
-      await client.auth.signInWithOtp(
-        email: normalized,
-        shouldCreateUser: true,
-        data: (name != null && name.trim().isNotEmpty)
-            ? {'display_name': name.trim()}
-            : null,
-      );
-      if (name != null && name.trim().isNotEmpty) {
-        _userName = name.trim();
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.setString('userName', _userName!);
-      }
-    } on AuthException catch (e) {
-      _lastError = e.message;
-      rethrow;
-    } catch (e) {
-      _lastError = 'Unable to send verification code. Please check your connection.';
-      throw AuthException(_lastError!);
-    } finally {
-      _setLoading(false);
-    }
+  Future<void> _ensureGoogleSignInInitialized() async {
+    if (_googleInitialized) return;
+    await GoogleSignIn.instance.initialize(
+      serverClientId: SupabaseConfig.googleWebClientId.trim(),
+    );
+    _googleInitialized = true;
   }
 
-  Future<void> verifyEmailOtp({
-    required String email,
-    required String otp,
-    String? name,
-  }) async {
-    final normalized = normalizeEmail(email);
-    final cleanOtp = otp.trim();
-
-    if (!isValidEmail(normalized)) {
-      throw const AuthException('Invalid email address.');
-    }
-    if (!RegExp(r'^\d{6}$').hasMatch(cleanOtp)) {
-      throw const AuthException('Please enter the 6-digit verification code.');
-    }
+  /// Launches Google OAuth account selection, obtains the Google ID token,
+  /// exchanges it with Supabase Auth, and syncs the user with the AstroZen backend.
+  ///
+  /// Returns `true` when sign-in succeeds, `false` when cancelled by the user.
+  /// Throws [AuthException] on configuration, network, or token errors.
+  Future<bool> signInWithGoogle() async {
+    if (_isLoading) return false;
 
     final client = _client;
     if (client == null) {
@@ -259,27 +232,72 @@ class AuthProvider extends ChangeNotifier {
       );
     }
 
+    if (SupabaseConfig.googleWebClientId.trim().isEmpty) {
+      throw const AuthException(
+        'Google OAuth is not configured. Provide GOOGLE_WEB_CLIENT_ID in env.json.',
+      );
+    }
+
     _setLoading(true);
     _lastError = null;
 
     try {
-      final response = await client.auth.verifyOTP(
-        type: OtpType.email,
-        email: normalized,
-        token: cleanOtp,
+      await _ensureGoogleSignInInitialized();
+
+      // Clear any stale cached Google account so account switching works reliably
+      try {
+        await GoogleSignIn.instance.signOut();
+      } catch (_) {}
+
+      final GoogleSignInAccount googleUser;
+      try {
+        googleUser = await GoogleSignIn.instance.authenticate();
+      } on GoogleSignInException catch (e) {
+        if (e.code == GoogleSignInExceptionCode.canceled) {
+          return false;
+        }
+        _lastError = e.description ?? 'Google sign-in failed (${e.code.name}).';
+        throw AuthException(_lastError!);
+      }
+
+      final idToken = googleUser.authentication.idToken;
+      if (idToken == null || idToken.isEmpty) {
+        throw const AuthException(
+          'Google sign-in did not return an ID token. Verify GOOGLE_WEB_CLIENT_ID.',
+        );
+      }
+
+      String? googleAccessToken;
+      try {
+        final authorization = await googleUser.authorizationClient
+            .authorizationForScopes(['email', 'profile']);
+        googleAccessToken = authorization?.accessToken;
+      } catch (_) {
+        // accessToken is optional for Supabase signInWithIdToken when idToken is present
+      }
+
+      final response = await client.auth.signInWithIdToken(
+        provider: OAuthProvider.google,
+        idToken: idToken,
+        accessToken: googleAccessToken,
       );
 
       if (response.session == null || response.user == null) {
-        throw const AuthException('Verification failed. Please request a new code.');
+        throw const AuthException(
+          'Supabase failed to create an authenticated session.',
+        );
       }
 
       _session = response.session;
       _currentUser = response.user;
-      _userEmail = response.user!.email;
-
-      if (name != null && name.trim().isNotEmpty) {
-        _userName = name.trim();
-      }
+      _userEmail = response.user!.email ?? googleUser.email;
+      _userName = (googleUser.displayName?.trim().isNotEmpty == true)
+          ? googleUser.displayName!.trim()
+          : _userName;
+      _avatarUrl = (googleUser.photoUrl?.trim().isNotEmpty == true)
+          ? googleUser.photoUrl!.trim()
+          : _avatarUrl;
+      _extractMetadataFromSupabaseUser(response.user!);
 
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('supabaseUserId', response.user!.id);
@@ -289,24 +307,28 @@ class AuthProvider extends ChangeNotifier {
       if (_userName != null) {
         await prefs.setString('userName', _userName!);
       }
+      if (_avatarUrl != null) {
+        await prefs.setString('avatarUrl', _avatarUrl!);
+      }
 
       notifyListeners();
 
-      // Synchronize authenticated user with AstroZen backend
-      await syncBackendProfile(displayName: _userName);
+      await syncBackendProfile(
+        displayName: _userName,
+        avatarUrl: _avatarUrl,
+      );
+
+      return true;
     } on AuthException catch (e) {
       _lastError = e.message;
       rethrow;
-    } catch (e) {
-      _lastError = 'OTP verification failed. Please check the code and try again.';
+    } catch (_) {
+      _lastError =
+          'Network or authentication error during Google sign-in. Please retry.';
       throw AuthException(_lastError!);
     } finally {
       _setLoading(false);
     }
-  }
-
-  Future<void> resendEmailOtp(String email, {String? name}) async {
-    await sendEmailOtp(email, name: name);
   }
 
   Future<Session?> refreshSession() async {
@@ -319,15 +341,18 @@ class AuthProvider extends ChangeNotifier {
       _currentUser = res.user ?? res.session?.user;
       notifyListeners();
       return _session;
-    } catch (e) {
-      _lastError = 'Session expired. Please sign in again.';
+    } catch (_) {
+      _lastError = 'Session expired. Please sign in with Google again.';
       return null;
     }
   }
 
+  Future<bool> refreshBackendProfile() => syncBackendProfile();
+
   Future<bool> syncBackendProfile({
     String? displayName,
     String? zodiacSign,
+    String? avatarUrl,
   }) async {
     if (!isLoggedIn) return false;
 
@@ -335,6 +360,7 @@ class AuthProvider extends ChangeNotifier {
       final profile = await AstrozenApiService.syncUserProfile(
         displayName: displayName ?? _userName,
         zodiacSign: zodiacSign ?? _userZodiac,
+        avatarUrl: avatarUrl ?? _avatarUrl,
       );
       if (profile != null) {
         await _applyUserData(profile);
@@ -346,20 +372,10 @@ class AuthProvider extends ChangeNotifier {
       notifyListeners();
       return false;
     } catch (_) {
-      // Keep Supabase session valid and allow retry if backend is temporarily unreachable
       _profileSyncPending = true;
       notifyListeners();
       return false;
     }
-  }
-
-  /// Refreshes wallet and subscription values from the server authority.
-  Future<bool> refreshBackendProfile() async {
-    if (!isLoggedIn) return false;
-    final profile = await AstrozenApiService.getUserProfile();
-    if (profile == null) return false;
-    await _applyUserData(profile);
-    return true;
   }
 
   Future<void> _applyUserData(Map<String, dynamic> data) async {
@@ -368,6 +384,10 @@ class AuthProvider extends ChangeNotifier {
     if (data['displayName'] != null &&
         (data['displayName'] as String).trim().isNotEmpty) {
       _userName = data['displayName'] as String;
+    }
+    if (data['avatarUrl'] != null &&
+        (data['avatarUrl'] as String).trim().isNotEmpty) {
+      _avatarUrl = data['avatarUrl'] as String;
     }
     if (data['zodiacSign'] != null &&
         (data['zodiacSign'] as String).trim().isNotEmpty) {
@@ -387,6 +407,7 @@ class AuthProvider extends ChangeNotifier {
     if (_userId != null) await prefs.setString('userId', _userId!);
     if (_userEmail != null) await prefs.setString('userEmail', _userEmail!);
     if (_userName != null) await prefs.setString('userName', _userName!);
+    if (_avatarUrl != null) await prefs.setString('avatarUrl', _avatarUrl!);
     if (_userZodiac != null) await prefs.setString('userZodiac', _userZodiac!);
     await prefs.setInt('walletMinutes', _walletMinutes);
     await prefs.setBool('isSubscribed', _isSubscribed);
@@ -498,6 +519,12 @@ class AuthProvider extends ChangeNotifier {
   }
 
   Future<void> logout() async {
+    if (_googleInitialized) {
+      try {
+        await GoogleSignIn.instance.signOut();
+      } catch (_) {}
+    }
+
     final client = _client;
     if (client != null) {
       try {
@@ -520,6 +547,7 @@ class AuthProvider extends ChangeNotifier {
     _userId = null;
     _userEmail = null;
     _userName = null;
+    _avatarUrl = null;
     _userZodiac = null;
     _userDob = null;
     _userTob = null;
