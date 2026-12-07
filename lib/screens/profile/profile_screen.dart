@@ -550,7 +550,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                   borderRadius: BorderRadius.circular(12),
                                 ),
                               ),
-                              onPressed: () => context.go('/subscribe'),
+                              onPressed: () => context.push('/subscribe'),
                               child: Text(
                                 sub.isSubscribed ? 'Manage' : 'Upgrade',
                                 style: GoogleFonts.outfit(
@@ -566,7 +566,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
                       // ── Subscription Status Card ─────────────────
                       GestureDetector(
-                        onTap: () => context.go('/subscribe'),
+                        onTap: () => context.push('/subscribe'),
                         child: Container(
                           padding: const EdgeInsets.all(18),
                           decoration: BoxDecoration(
@@ -809,7 +809,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                               title: 'Saved Birth Charts',
                               subtitle:
                                   'View generated Kundlis & Navamsa profiles',
-                              onTap: () => context.go('/kundli'),
+                              onTap: () => context.push('/kundli'),
                             ),
                             const Divider(color: AppTheme.divider, height: 1),
                             _ProfileTile(
@@ -817,7 +817,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                               title: 'Saved Palm Scans',
                               subtitle:
                                   'Review previous biometric palm analysis',
-                              onTap: () => context.go('/palm-reading'),
+                              onTap: () => context.push('/palm-reading'),
                             ),
                             const Divider(color: AppTheme.divider, height: 1),
                             _ProfileTile(
@@ -825,7 +825,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                               title: 'Vastu Direction Reports',
                               subtitle:
                                   'Stored home layout scores and remedies',
-                              onTap: () => context.go('/vastu'),
+                              onTap: () => context.push('/vastu'),
                             ),
                           ],
                         ),

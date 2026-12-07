@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
@@ -23,6 +24,7 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen>
     with SingleTickerProviderStateMixin {
   int _currentTab = 0;
+  DateTime? _lastBackPressed;
   late AnimationController _pulseController;
 
   final List<_NavItem> _navItems = [
@@ -70,26 +72,49 @@ class _HomeScreenState extends State<HomeScreen>
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      body: Stack(
-        children: [
-          const StarBackground(),
-          IndexedStack(
-            index: _currentTab,
-            children: [
-              _HomeTab(
-                pulseController: _pulseController,
-                onNavigateToTab: (index) => setState(() => _currentTab = index),
-              ),
-              const HoroscopeScreen(isTab: true),
-              const KundliScreen(isTab: true),
-              const ExpertsScreen(isTab: true),
-              const ProfileScreen(isTab: true),
-            ],
-          ),
-        ],
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        if (_currentTab != 0) {
+          setState(() => _currentTab = 0);
+          return;
+        }
+        final now = DateTime.now();
+        if (_lastBackPressed == null ||
+            now.difference(_lastBackPressed!) > const Duration(seconds: 2)) {
+          _lastBackPressed = now;
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Press back again to exit AstroZen'),
+              duration: Duration(seconds: 2),
+            ),
+          );
+          return;
+        }
+        SystemNavigator.pop();
+      },
+      child: Scaffold(
+        body: Stack(
+          children: [
+            const StarBackground(),
+            IndexedStack(
+              index: _currentTab,
+              children: [
+                _HomeTab(
+                  pulseController: _pulseController,
+                  onNavigateToTab: (index) => setState(() => _currentTab = index),
+                ),
+                const HoroscopeScreen(isTab: true),
+                const KundliScreen(isTab: true),
+                const ExpertsScreen(isTab: true),
+                const ProfileScreen(isTab: true),
+              ],
+            ),
+          ],
+        ),
+        bottomNavigationBar: _buildNavBar(),
       ),
-      bottomNavigationBar: _buildNavBar(),
     );
   }
 
@@ -296,7 +321,7 @@ class _HomeTab extends StatelessWidget {
                       ),
                       const SizedBox(width: 8),
                       GestureDetector(
-                        onTap: () => context.go('/subscribe'),
+                        onTap: () => context.push('/subscribe'),
                         child: Container(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 14,
@@ -881,7 +906,7 @@ class _ZodiacScroll extends StatelessWidget {
           final color = Color(s['color'] as int);
           return GestureDetector(
             onTap: () =>
-                context.go('/horoscope/${(s['name'] as String).toLowerCase()}'),
+                context.push('/horoscope/${(s['name'] as String).toLowerCase()}'),
             child: Container(
               width: 82,
               padding: const EdgeInsets.all(10),
@@ -972,7 +997,7 @@ class _ExpertPreview extends StatelessWidget {
       children: [
         ..._experts.map(
           (e) => GestureDetector(
-            onTap: () => context.go('/experts/${e['id']}'),
+            onTap: () => context.push('/experts/${e['id']}'),
             child: Container(
               margin: const EdgeInsets.only(bottom: 10),
               padding: const EdgeInsets.all(14),
@@ -1137,7 +1162,7 @@ class _TrialBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return GestureDetector(
-      onTap: () => context.go('/subscribe'),
+      onTap: () => context.push('/subscribe'),
       child: Container(
         padding: const EdgeInsets.all(22),
         decoration: BoxDecoration(
