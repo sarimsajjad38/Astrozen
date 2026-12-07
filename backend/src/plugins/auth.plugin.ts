@@ -163,7 +163,8 @@ export default fp<AuthPluginOptions>(async (fastify, opts) => {
 
       request.authUser = identity;
       request.user = identity;
-    } catch {
+    } catch (err: any) {
+      request.log?.warn({ reason: err?.message }, 'Supabase JWT verification failed');
       return reply.status(401).send({
         success: false,
         error: 'Unauthorized',
