@@ -4,6 +4,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 import '../../core/theme/app_theme.dart';
 import '../../providers/auth_provider.dart';
+import '../../providers/subscription_provider.dart';
 import '../../services/astrozen_api_service.dart';
 import '../../widgets/common/star_background.dart';
 
@@ -97,6 +98,25 @@ class _ExpertChatScreenState extends State<ExpertChatScreen> {
   void _sendMessage(String text) async {
     if (text.trim().isEmpty) return;
 
+    final sub = context.read<SubscriptionProvider>();
+    if (!sub.canAskAiQuestion) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Daily AI question limit (${sub.aiQuestionsLimit}) reached on ${sub.currentPlan} plan.',
+          ),
+          action: SnackBarAction(
+            label: 'Upgrade',
+            textColor: AppTheme.starGold,
+            onPressed: () => context.push('/subscribe'),
+          ),
+        ),
+      );
+      return;
+    }
+
+    await sub.recordAiQuestionAsked();
+
     final userMsg = text.trim();
     _messageController.clear();
 
@@ -114,12 +134,25 @@ class _ExpertChatScreenState extends State<ExpertChatScreen> {
     String reply = '';
     try {
       reply = await AstrozenApiService.chatWithAstrologer(
-        expertName: _expert['name'] as String? ?? 'Vedic Astrologer',
+        expertId: widget.expertId,
+        expertName: _expert['name'] as String? ?? 'AstroZen AI Vedic Guide',
         expertSpec: _expert['spec'] as String? ?? 'Vedic Astrology',
         message: userMsg,
       );
-    } catch (_) {
-      reply = _generateAstrologerReply(userMsg);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isTyping = false;
+        _messages.add({
+          'sender': 'expert',
+          'text':
+              'Unable to reach AI Astrologer right now: ${e.toString().replaceFirst('Exception: ', '')}',
+          'time': '${TimeOfDay.now().hour}:${TimeOfDay.now().minute.toString().padLeft(2, '0')}',
+          'isError': true,
+        });
+      });
+      _scrollToBottom();
+      return;
     }
 
     if (!mounted) return;

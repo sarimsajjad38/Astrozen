@@ -8,8 +8,14 @@ import authPlugin, { JwtVerificationOptions } from './plugins/auth.plugin.js';
 import { AuthService } from './modules/auth/auth.service.js';
 import { NotificationService } from './modules/notifications/notification.service.js';
 import { VedicAstronomyEngine } from './modules/astrology/ephemeris.engine.js';
-import { AiAstrologyService } from './modules/ai/ai.service.js';
+import {
+  AiAstrologyService,
+  AiServiceUnavailableError,
+  InvalidPalmImageError,
+} from './modules/ai/ai.service.js';
 import { IapService } from './modules/iap/iap.service.js';
+import { SUBSCRIPTION_PRODUCT_CATALOG } from './modules/iap/entitlements.js';
+import { PanditService, PremiumRequiredError } from './modules/pandits/pandit.service.js';
 import { ConsultationSocketHub } from './modules/consultations/consultation.socket.js';
 import { env } from './config/env.js';
 
@@ -219,24 +225,42 @@ export async function buildServer(options?: { jwtOptions?: JwtVerificationOption
   });
 
   // ── Astrology Endpoints ─────────────────────────────────────────────────────
-  server.post('/api/v1/astrology/kundli', async (req, reply) => {
+  server.post('/api/v1/astrology/kundli', { preHandler: [server.authenticate] }, async (req, reply) => {
     const body = (req.body as any) || {};
-    const { name, dob, tob, pob, lat, lon } = body;
-    if (!dob) {
+    const { name, dob, tob, pob, lat, lon, isTimeApproximate } = body;
+    if (!dob || typeof dob !== 'string') {
       return reply.status(400).send({ error: 'Date of birth (dob) is required (DD/MM/YYYY)' });
     }
+    if (!pob || typeof pob !== 'string' || pob.trim().length < 2) {
+      return reply.status(400).send({ error: 'Birthplace (pob) is required for coordinate calculation' });
+    }
+
+    const timeMissing = !tob || typeof tob !== 'string' || tob.trim().length === 0;
+    const effectiveTob = timeMissing ? '12:00' : tob.trim();
+    const approximate = Boolean(isTimeApproximate) || timeMissing;
+
     const result = VedicAstronomyEngine.calculateKundli(
-      name || 'Cosmic Seeker',
+      (name || 'Seeker').toString(),
       dob,
-      tob || '12:00',
-      pob || 'New Delhi, India',
-      lat || 28.6139,
-      lon || 77.2090
+      effectiveTob,
+      pob.trim(),
+      typeof lat === 'number' ? lat : 28.6139,
+      typeof lon === 'number' ? lon : 77.2090
     );
-    return reply.send({ success: true, data: result });
+
+    return reply.send({
+      success: true,
+      data: {
+        ...result,
+        isTimeApproximate: approximate,
+        accuracyNote: approximate
+          ? 'Birth time is missing or approximate; Lagna (Ascendant) and House cusps are approximate.'
+          : 'Calculated using provided birth date, time, and location.',
+      },
+    });
   });
 
-  server.post('/api/v1/astrology/matching', async (req, reply) => {
+  server.post('/api/v1/astrology/matching', { preHandler: [server.authenticate] }, async (req, reply) => {
     const body = (req.body as any) || {};
     const { boyDob, girlDob } = body;
     if (!boyDob || !girlDob) {
@@ -246,22 +270,30 @@ export async function buildServer(options?: { jwtOptions?: JwtVerificationOption
     return reply.send({ success: true, data: result });
   });
 
-  // ── Gemini AI Services ──────────────────────────────────────────────────────
+  // ── Gemini AI Services (User-Isolated, Authentic Results Only) ──────────────
   server.post('/api/v1/ai/palm-reading', {
     preHandler: [server.authenticate],
     config: { rateLimit: { max: 10, timeWindow: '1 minute' } },
   }, async (req, reply) => {
     const body = (req.body as any) || {};
     const { name, dob, time, place, imageBase64, handSide } = body;
-    const reading = await AiAstrologyService.generateRoyalReading({
-      name: name || 'Cosmic Seeker',
-      dob: dob || '15/06/1995',
-      time: time || '12:00 PM',
-      place: place || 'New Delhi, India',
-      imageBase64,
-      handSide: handSide || 'Right Hand',
-    });
-    return reply.send({ success: true, data: reading });
+    try {
+      const reading = await AiAstrologyService.generateRoyalReading({
+        userId: req.user.userId,
+        name: name || 'Seeker',
+        dob: dob || '',
+        time: time || '',
+        place: place || '',
+        imageBase64,
+        handSide: handSide || 'Right Hand',
+      });
+      return reply.send({ success: true, data: reading });
+    } catch (err: any) {
+      if (err instanceof InvalidPalmImageError || err instanceof AiServiceUnavailableError) {
+        return reply.status(err.statusCode).send({ success: false, error: err.message });
+      }
+      return reply.status(500).send({ success: false, error: err?.message || 'Palm reading failed' });
+    }
   });
 
   server.post('/api/v1/ai/astrologer-chat', {
@@ -269,20 +301,170 @@ export async function buildServer(options?: { jwtOptions?: JwtVerificationOption
     config: { rateLimit: { max: 30, timeWindow: '1 minute' } },
   }, async (req, reply) => {
     const body = (req.body as any) || {};
-    const { expertName, expertSpec, message, history } = body;
-    if (!message) {
+    const { expertId, expertName, expertSpec, message } = body;
+    if (!message || typeof message !== 'string' || message.trim().length === 0) {
       return reply.status(400).send({ error: 'Message text is required' });
     }
-    const answer = await AiAstrologyService.chatWithAstrologer({
-      expertName: expertName || 'Acharya Suresh Kumar',
-      expertSpec: expertSpec || 'Vedic Astrology & Palmistry',
-      message,
-      history: history || [],
-    });
-    return reply.send({ success: true, reply: answer });
+    try {
+      const answer = await AiAstrologyService.chatWithAstrologer({
+        userId: req.user.userId,
+        expertId: (expertId || 'ai-vedic').toString(),
+        expertName: expertName || 'AstroZen AI Vedic Guide',
+        expertSpec: expertSpec || 'Vedic Astrology',
+        message: message.trim(),
+      });
+      return reply.send({ success: true, reply: answer });
+    } catch (err: any) {
+      if (err instanceof AiServiceUnavailableError) {
+        return reply.status(err.statusCode).send({ success: false, error: err.message });
+      }
+      return reply.status(500).send({ success: false, error: err?.message || 'AI chat failed' });
+    }
   });
 
-  // ── Google Play In-App Billing (IAP) ─────────────────────────────────────────
+  server.post('/api/v1/horoscope/personalized', { preHandler: [server.authenticate] }, async (req, reply) => {
+    const body = (req.body as any) || {};
+    const sign = (body.sign || 'Aries').toString();
+    const period = (body.period || 'Today').toString();
+    try {
+      const horoscope = await AiAstrologyService.generateDailyHoroscope({
+        userId: req.user.userId,
+        zodiacSign: sign,
+        period,
+        interests: Array.isArray(body.interests) ? body.interests.map(String) : undefined,
+      });
+      return reply.send({ success: true, data: horoscope });
+    } catch (err: any) {
+      if (err instanceof AiServiceUnavailableError) {
+        return reply.status(err.statusCode).send({ success: false, error: err.message });
+      }
+      return reply.status(500).send({ success: false, error: err?.message || 'Horoscope generation failed' });
+    }
+  });
+
+  server.post('/api/v1/ai/vastu', { preHandler: [server.authenticate] }, async (req, reply) => {
+    const body = (req.body as any) || {};
+    if (!body.propertyType || !body.roomOrArea || !body.orientation || !body.entranceDirection) {
+      return reply.status(400).send({
+        success: false,
+        error: 'propertyType, roomOrArea, orientation, and entranceDirection are required.',
+      });
+    }
+    try {
+      const result = await AiAstrologyService.analyzeVastu({
+        userId: req.user.userId,
+        propertyType: String(body.propertyType),
+        roomOrArea: String(body.roomOrArea),
+        orientation: String(body.orientation),
+        entranceDirection: String(body.entranceDirection),
+        roomArrangement: body.roomArrangement ? String(body.roomArrangement) : undefined,
+        concern: body.concern ? String(body.concern) : undefined,
+        floorPlanBase64: body.floorPlanBase64 ? String(body.floorPlanBase64) : undefined,
+      });
+      return reply.send({ success: true, data: result });
+    } catch (err: any) {
+      if (err instanceof AiServiceUnavailableError) {
+        return reply.status(err.statusCode).send({ success: false, error: err.message });
+      }
+      return reply.status(500).send({ success: false, error: err?.message || 'Vastu analysis failed' });
+    }
+  });
+
+  // ── User Result History (Isolated per Authenticated User) ───────────────────
+  server.get('/api/v1/history/:featureType', { preHandler: [server.authenticate] }, async (req, reply) => {
+    const { featureType } = req.params as { featureType: string };
+    const { PrismaClient } = await import('@prisma/client');
+    const prisma = new PrismaClient();
+    const items = await prisma.featureResult.findMany({
+      where: { userId: req.user.userId, featureType },
+      orderBy: { createdAt: 'desc' },
+      take: 20,
+    });
+    return reply.send({ success: true, data: items });
+  });
+
+  // ── Verified Pandit Consultations (Premium-Only Backend Enforced) ───────────
+  server.get('/api/v1/pandits', { preHandler: [server.authenticate] }, async (req, reply) => {
+    try {
+      const pandits = await PanditService.listVerifiedPandits(req.user.userId);
+      return reply.send({ success: true, data: pandits });
+    } catch (err: any) {
+      if (err instanceof PremiumRequiredError) {
+        return reply.status(403).send({ success: false, code: err.code, error: err.message });
+      }
+      return reply.status(500).send({ success: false, error: err?.message || 'Failed to load pandits' });
+    }
+  });
+
+  server.post('/api/v1/consultations/start', { preHandler: [server.authenticate] }, async (req, reply) => {
+    const body = (req.body as any) || {};
+    if (!body.panditId) {
+      return reply.status(400).send({ success: false, error: 'panditId is required' });
+    }
+    try {
+      const consultation = await PanditService.startConsultation({
+        userId: req.user.userId,
+        panditId: String(body.panditId),
+        channel: body.channel === 'audio_call' ? 'audio_call' : 'chat',
+      });
+      return reply.send({ success: true, data: consultation });
+    } catch (err: any) {
+      if (err instanceof PremiumRequiredError) {
+        return reply.status(403).send({ success: false, code: err.code, error: err.message });
+      }
+      return reply.status(400).send({ success: false, error: err?.message || 'Unable to start consultation' });
+    }
+  });
+
+  server.post('/api/v1/consultations/:id/message', { preHandler: [server.authenticate] }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const body = (req.body as any) || {};
+    if (!body.text || typeof body.text !== 'string' || body.text.trim().length === 0) {
+      return reply.status(400).send({ success: false, error: 'Message text is required' });
+    }
+    try {
+      const updated = await PanditService.sendConsultationMessage({
+        userId: req.user.userId,
+        consultationId: id,
+        text: body.text,
+      });
+      return reply.send({ success: true, data: updated });
+    } catch (err: any) {
+      if (err instanceof PremiumRequiredError) {
+        return reply.status(403).send({ success: false, code: err.code, error: err.message });
+      }
+      return reply.status(400).send({ success: false, error: err?.message || 'Unable to send message' });
+    }
+  });
+
+  server.get('/api/v1/consultations/me', { preHandler: [server.authenticate] }, async (req, reply) => {
+    try {
+      const list = await PanditService.listUserConsultations(req.user.userId);
+      return reply.send({ success: true, data: list });
+    } catch (err: any) {
+      if (err instanceof PremiumRequiredError) {
+        return reply.status(403).send({ success: false, code: err.code, error: err.message });
+      }
+      return reply.status(500).send({ success: false, error: err?.message || 'Failed to load consultations' });
+    }
+  });
+
+  // ── Google Play In-App Billing (IAP), Entitlements & RTDN ───────────────────
+  server.get('/api/v1/subscriptions/products', async (_req, reply) => {
+    return reply.send({
+      success: true,
+      products: Object.values(SUBSCRIPTION_PRODUCT_CATALOG),
+    });
+  });
+
+  server.get('/api/v1/entitlements/me', { preHandler: [server.authenticate] }, async (req, reply) => {
+    const status = await IapService.getEntitlementStatus(req.user.userId);
+    if (!status) {
+      return reply.status(404).send({ success: false, error: 'User not found' });
+    }
+    return reply.send({ success: true, ...status });
+  });
+
   server.post('/api/v1/iap/verify-purchase', { preHandler: [server.authenticate] }, async (req, reply) => {
     const body = (req.body as any) || {};
     const { packageName, productId, purchaseToken, isSubscription } = body;
@@ -292,17 +474,50 @@ export async function buildServer(options?: { jwtOptions?: JwtVerificationOption
 
     const verification = await IapService.processAndRecordPurchase({
       userId: req.user.userId,
-      packageName: packageName || 'com.example.astrozen',
+      packageName: packageName || 'com.astrozen.astrozen',
       productId,
       purchaseToken,
-      isSubscription: isSubscription ?? false,
+      isSubscription,
     });
 
-    return reply.send({ success: verification.success, data: verification.data, user: verification.updatedUser });
+    if (!verification.success) {
+      return reply.status(400).send({
+        success: false,
+        data: verification.data,
+        error: verification.data.message,
+      });
+    }
+
+    return reply.send({ success: true, data: verification.data, user: verification.updatedUser });
   });
 
-  // ── Realtime Consultations WebSocket ────────────────────────────────────────
-  server.get('/ws/consultation', { websocket: true, preValidation: [server.authenticate] }, (socket, req) => {
+  server.post('/api/v1/iap/rtdn', async (req, reply) => {
+    try {
+      const result = await IapService.handleRtdnNotification(req.body);
+      return reply.status(200).send({ success: true, ...result });
+    } catch (err: any) {
+      return reply.status(400).send({ success: false, error: err?.message || 'Invalid RTDN payload' });
+    }
+  });
+
+  // ── Realtime Consultations WebSocket (Premium-Only) ─────────────────────────
+  server.get('/ws/consultation', {
+    websocket: true,
+    preValidation: [
+      server.authenticate,
+      async (req, reply) => {
+        try {
+          await PanditService.assertActivePaidEntitlement(req.user.userId);
+        } catch (err: any) {
+          return reply.status(403).send({
+            success: false,
+            code: 'PREMIUM_REQUIRED',
+            error: err?.message || 'Premium subscription required',
+          });
+        }
+      },
+    ],
+  }, (socket, req) => {
     ConsultationSocketHub.handleConnection(socket, req.user.userId);
   });
 

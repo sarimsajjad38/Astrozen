@@ -1,10 +1,32 @@
+import crypto from 'node:crypto';
+import { PrismaClient } from '@prisma/client';
 import { env } from '../../config/env.js';
 
+export class AiServiceUnavailableError extends Error {
+  public readonly statusCode = 503;
+  constructor(message = 'AI service is currently unavailable. Please try again shortly.') {
+    super(message);
+    this.name = 'AiServiceUnavailableError';
+  }
+}
+
+export class InvalidPalmImageError extends Error {
+  public readonly statusCode = 422;
+  constructor(message = 'The uploaded image does not clearly show a human palm. Please upload a clear, well-lit palm photo.') {
+    super(message);
+    this.name = 'InvalidPalmImageError';
+  }
+}
+
 export interface RoyalPalmReadingResponse {
+  isValidPalm: boolean;
+  clarityNote: string;
+  handSide: string;
   name: string;
   dob: string;
   time: string;
   place: string;
+  palmShape?: string;
   rashi: string;
   lagna: string;
   nakshatra: string;
@@ -22,10 +44,13 @@ export interface RoyalPalmReadingResponse {
   luckyDay: string;
   luckyGemstone: string;
   hinglishReading: string;
+  provider: string;
+  modelVersion: string;
 }
 
-export interface DailyHoroscopeResult {
+export interface PersonalizedHoroscopeResult {
   sign: string;
+  period: string;
   date: string;
   title: string;
   notificationSnippet: string;
@@ -33,398 +58,73 @@ export interface DailyHoroscopeResult {
   careerFinance: string;
   loveRelationship: string;
   healthWellness: string;
+  personalGrowth: string;
   luckyColor: string;
   luckyNumber: string;
   luckyTime: string;
   luckyGemstone: string;
   cosmicMantra: string;
+  disclaimer: string;
+  provider: string;
+  modelVersion: string;
 }
+
+export type DailyHoroscopeResult = PersonalizedHoroscopeResult;
+
+export interface VastuAnalysisResult {
+  vastuScore: number;
+  summary: string;
+  traditionalRecommendations: string[];
+  scientificAndPracticalNotes: string[];
+  missingInformation: string[];
+  floorPlanObservation?: string;
+  provider: string;
+  modelVersion: string;
+}
+
+const GEMINI_MODELS = [
+  'gemini-3-flash-preview',
+  'gemini-3.1-flash-lite-preview',
+  'gemini-flash-latest',
+];
 
 export class AiAstrologyService {
-  private static readonly SYSTEM_PROMPT = `
-You are an expert Vedic astrologer and palmist. This is for fun and entertainment.
+  private static prisma = new PrismaClient();
 
-STEP 1: THE READING (text)
-Study the palm photo (life line, heart line, head line, fate line, mounts) and combine it with a Vedic kundli reading based on birth details. Give me:
-1. My Rashi (Moon sign), Lagna (Ascendant) and Nakshatra
-2. Palm reading: what each major line shows
-3. Personality: 3 key strengths
-4. Career: best fields for me and my strongest years for growth
-5. Love life: my nature in love and what kind of partner suits me
-6. Marriage: likely age range and what married life looks like
-7. Money: how wealth builds for me over time
-8. Lucky number, lucky colour, lucky day, and a lucky gemstone
-Keep everything positive and encouraging. Do not predict illness, accidents or death. Write in simple Hinglish.
-
-STEP 2: THE VISUAL CHART (Royal 9:16 vertical infographic JSON parameters)
-Return strictly valid JSON format matching the schema requested.
-`;
-
-  public static async generateRoyalReading(params: {
-    name: string;
-    dob: string;
-    time: string;
-    place: string;
-    imageBase64?: string;
-    handSide?: string;
-  }): Promise<RoyalPalmReadingResponse> {
-    const apiKey = env.GEMINI_API_KEY;
-
-    if (apiKey && apiKey.trim().length > 0) {
-      try {
-        const result = await this.callGeminiWithFallback(params, apiKey.trim());
-        if (result) return result;
-      } catch (err) {
-        console.warn('Gemini API call error, falling back to biometric Vedic engine:', err);
-      }
+  private static requireApiKey(): string {
+    const apiKey = env.GEMINI_API_KEY?.trim();
+    if (!apiKey) {
+      throw new AiServiceUnavailableError(
+        'GEMINI_API_KEY is not configured on the backend.'
+      );
     }
-
-    // High-precision biometric + Vedic synthesis fallback
-    return this.synthesizeVedicReading(
-      params.name,
-      params.dob,
-      params.time,
-      params.place,
-      params.imageBase64,
-      params.handSide
-    );
+    return apiKey;
   }
 
-  public static async chatWithAstrologer(params: {
-    expertName: string;
-    expertSpec: string;
-    message: string;
-    history: { role: 'user' | 'model'; parts: { text: string }[] }[];
-  }): Promise<string> {
-    const apiKey = env.GEMINI_API_KEY;
-
-    if (apiKey && apiKey.trim().length > 0) {
-      try {
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey.trim()}`;
-        const personaPrompt = `
-You are ${params.expertName}, a deeply respected and benevolent Indian Vedic astrologer specializing in ${params.expertSpec}.
-You answer seekers with warmth, spiritual depth, and practical Vedic astrological wisdom in respectful, conversational Hinglish (using words like 'Ji', 'Pranam', 'Namaste', 'Kripya', 'Shubh', 'Dasha', 'Graha').
-Keep your answers uplifting, wise, and grounded in Vedic principles. Do not predict death, terminal illness, or accidents. Keep responses concise (2-4 paragraphs).
-`;
-
-        const contents = [
-          { role: 'user', parts: [{ text: personaPrompt }] },
-          { role: 'model', parts: [{ text: `Pranam! Main ${params.expertName} hoon. Main aapke grahon ki sthiti dekh kar satik margdarshan pradan karunga.` }] },
-          ...params.history,
-          { role: 'user', parts: [{ text: params.message }] },
-        ];
-
-        const response = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents,
-            generationConfig: { temperature: 0.75, maxOutputTokens: 500 },
-          }),
-        });
-
-        if (response.ok) {
-          const data = (await response.json()) as any;
-          const reply = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-          if (reply && reply.trim().length > 0) {
-            return reply.trim();
-          }
-        }
-      } catch (err) {
-        console.warn('Astrologer chat Gemini error, using fallback:', err);
-      }
-    }
-
-    // Contextual fallback response in Hinglish
-    return this.synthesizeAstrologerReply(params.message, params.expertName);
+  private static hashInput(input: unknown): string {
+    return crypto
+      .createHash('sha256')
+      .update(JSON.stringify(input))
+      .digest('hex');
   }
 
-  /**
-   * Generates a personalized daily horoscope notification and forecast via Gemini API.
-   */
-  public static async generateDailyHoroscope(params: {
-    zodiacSign: string;
-    name?: string;
-    date?: string;
-  }): Promise<DailyHoroscopeResult> {
-    const apiKey = env.GEMINI_API_KEY;
-    const sign = params.zodiacSign || 'Scorpio';
-    const dateStr = params.date || new Date().toISOString().split('T')[0];
-    const seekerName = params.name || 'Cosmic Seeker';
+  private static async callGeminiJson(
+    parts: any[],
+    temperature = 0.7
+  ): Promise<{ json: any; model: string }> {
+    const apiKey = this.requireApiKey();
+    let lastError = 'Gemini request failed';
 
-    if (apiKey && apiKey.trim().length > 0) {
-      const models = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash'];
-      for (const model of models) {
-        try {
-          const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey.trim()}`;
-          const prompt = `
-You are an expert Vedic Astrologer providing a daily celestial forecast and notification for a seeker.
-TODAY'S DATE: ${dateStr}
-SEEKER NAME: ${seekerName}
-ZODIAC SIGN / RASHI: ${sign}
-
-Generate an inspiring, empowering, and positive daily Vedic horoscope forecast in Hinglish.
-RULES:
-1. Do not predict accidents, illness, or death. Focus on spiritual growth, productivity, love, and auspicious timings.
-2. Return strictly valid JSON with no markdown wrapping or extra text.
-
-JSON Schema:
-{
-  "sign": "${sign}",
-  "date": "${dateStr}",
-  "title": "Inspiring notification title (e.g. ✨ ${sign} Rashi: Surya & Guru Ka Shubh Sanyog)",
-  "notificationSnippet": "Punchy 1-2 line alert for mobile push notification (max 120 chars, e.g. Aaj career me nayi shuruwat ka shubh yog hai. Shubh rang: Peela.)",
-  "overview": "3-4 sentences of warm, encouraging Hinglish daily prediction overview.",
-  "careerFinance": "2-3 sentences regarding career opportunities, wealth accumulation, and workplace success.",
-  "loveRelationship": "2 sentences regarding family, friendships, and romantic harmony.",
-  "healthWellness": "2 sentences on energy, peace of mind, and sattvic habits.",
-  "luckyColor": "Color name in Hinglish & English (e.g. Sunehra Peela / Golden Yellow)",
-  "luckyNumber": "Lucky number (e.g. 7)",
-  "luckyTime": "Auspicious time window (e.g. 10:15 AM - 12:30 PM)",
-  "luckyGemstone": "Gemstone (e.g. Pukhraj / Yellow Sapphire)",
-  "cosmicMantra": "Vedic mantra (e.g. Om Namo Bhagavate Vasudevaya)"
-}
-`;
-
-          const response = await fetch(url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              contents: [{ role: 'user', parts: [{ text: prompt }] }],
-              generationConfig: {
-                temperature: 0.7,
-                responseMimeType: 'application/json',
-              },
-            }),
-          });
-
-          if (response.ok) {
-            const data = (await response.json()) as any;
-            const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-            if (text) {
-              const cleanJson = text.replace(/```json/g, '').replace(/```/g, '').trim();
-              const parsed = JSON.parse(cleanJson);
-              if (parsed.title && parsed.notificationSnippet) {
-                return parsed as DailyHoroscopeResult;
-              }
-            }
-          }
-        } catch (err) {
-          console.warn(`Gemini daily horoscope attempt failed with ${model}:`, err);
-        }
-      }
-    }
-
-    // High quality deterministic Vedic synthesis fallback
-    return this.synthesizeDailyHoroscope(sign, dateStr);
-  }
-
-  public static synthesizeDailyHoroscope(sign: string, dateStr: string): DailyHoroscopeResult {
-    const signProfiles: Record<string, {
-      rashi: string;
-      color: string;
-      num: string;
-      time: string;
-      gem: string;
-      mantra: string;
-      highlight: string;
-    }> = {
-      Aries: {
-        rashi: 'Mesh (Aries)',
-        color: 'Laal & Sunehra (Crimson & Gold)',
-        num: '9',
-        time: '08:30 AM - 10:00 AM',
-        gem: 'Moonga (Red Coral)',
-        mantra: 'Om Kram Kreem Kroum Sah Bhaumaya Namaha',
-        highlight: 'Mangal ka prabhav aapko unchi urja aur dharana shakti dega. Naye projects shuru karne ka uttam samay.',
-      },
-      Taurus: {
-        rashi: 'Vrishabh (Taurus)',
-        color: 'Shubhra Safed & Halka Gulabi (White & Soft Pink)',
-        num: '6',
-        time: '11:00 AM - 12:30 PM',
-        gem: 'Heera / Opal (Diamond)',
-        mantra: 'Om Dram Dreem Droum Sah Shukraya Namaha',
-        highlight: 'Shukra ki kripa se dhan aagman aur parivarik sauhard bana rahega. Kala aur saundarya me ruchi badhegi.',
-      },
-      Gemini: {
-        rashi: 'Mithun (Gemini)',
-        color: 'Panna Hara (Emerald Green)',
-        num: '5',
-        time: '09:15 AM - 10:45 AM',
-        gem: 'Panna (Emerald)',
-        mantra: 'Om Bram Breem Broum Sah Budhaya Namaha',
-        highlight: 'Budh ki sthiti vaani aur vyapar me adbhut safalta dilayegi. Meetings aur communication me labh hoga.',
-      },
-      Cancer: {
-        rashi: 'Kark (Cancer)',
-        color: 'Chandi Safed & Moti (Pearl White)',
-        num: '2',
-        time: '07:00 AM - 08:30 AM',
-        gem: 'Moti (Natural Pearl)',
-        mantra: 'Om Shram Shreem Shroum Sah Chandraya Namaha',
-        highlight: 'Chandra dev man ko shanti aur teekhi aatmik drishti pradan karenge. Parivar ke saath anandmay samay beetega.',
-      },
-      Leo: {
-        rashi: 'Simha (Leo)',
-        color: 'Kesar & Sunehra (Saffron & Royal Gold)',
-        num: '1',
-        time: '12:00 PM - 01:30 PM',
-        gem: 'Manikya (Ruby)',
-        mantra: 'Om Hram Hreem Hroum Sah Suryaya Namaha',
-        highlight: 'Surya dev ka aashirwad aapke tejas aur leadership ko chamkayega. Samaj me aadar samman me vriddhi hogi.',
-      },
-      Virgo: {
-        rashi: 'Kanya (Virgo)',
-        color: 'Pistachio Hara & Pila (Green & Light Yellow)',
-        num: '5',
-        time: '02:00 PM - 03:30 PM',
-        gem: 'Panna (Emerald)',
-        mantra: 'Om Budhaya Namaha',
-        highlight: 'Karyakshetra me analytical sooch aur parishram shreshtha parinam layenge. Vittiya santulan behtar rahega.',
-      },
-      Libra: {
-        rashi: 'Tula (Libra)',
-        color: 'Aakaashi Neela & Chamkila Safed (Sky Blue & White)',
-        num: '6',
-        time: '04:00 PM - 05:30 PM',
-        gem: 'Opal / Diamond',
-        mantra: 'Om Shukraya Namaha',
-        highlight: 'Samanway aur santulan aapki sabse badi taaqat rahegi. Saajhedari ke karyon me atyadhik labh ke yog hain.',
-      },
-      Scorpio: {
-        rashi: 'Vrishchik (Scorpio)',
-        color: 'Gehra Laal & Sinduri (Deep Maroon & Crimson)',
-        num: '8',
-        time: '10:00 AM - 11:30 AM',
-        gem: 'Moonga (Red Coral)',
-        mantra: 'Om Angarkaya Namaha',
-        highlight: 'Aapki aantarik shakti aur strategic vision mushkil chunautiyon ko aasan bana degi. Dasha anukool hai.',
-      },
-      Sagittarius: {
-        rashi: 'Dhanu (Sagittarius)',
-        color: 'Pila & Narangi (Bright Yellow & Orange)',
-        num: '3',
-        time: '09:00 AM - 10:30 AM',
-        gem: 'Pukhraj (Yellow Sapphire)',
-        mantra: 'Om Gram Greem Groum Sah Guruve Namaha',
-        highlight: 'Brihaspati ki drishti se gyan, adhyatma aur bhagya ka purna sahyog milega. Lambi yatra ya shiksha me labh.',
-      },
-      Capricorn: {
-        rashi: 'Makar (Capricorn)',
-        color: 'Neelam Neela & Gray (Navy Blue & Charcoal)',
-        num: '4',
-        time: '03:30 PM - 05:00 PM',
-        gem: 'Neelam (Blue Sapphire)',
-        mantra: 'Om Sham Shanaicharaya Namaha',
-        highlight: 'Shani dev aapke dhairya aur anushasan ka shubh phal denge. Lambe samay ke lakshya shighra nikat aayenge.',
-      },
-      Aquarius: {
-        rashi: 'Kumbh (Aquarius)',
-        color: 'Firoza & Electric Blue (Turquoise & Blue)',
-        num: '8',
-        time: '01:30 PM - 03:00 PM',
-        gem: 'Neelam / Amethyst',
-        mantra: 'Om Shanaicharaya Namaha',
-        highlight: 'Naye vichar aur innovative drishtikon se badi kamyabi milegi. Mitron aur sangathan ka sahyog prapt hoga.',
-      },
-      Pisces: {
-        rashi: 'Meen (Pisces)',
-        color: 'Haldi Pila & Samundri Hara (Turmeric Yellow & Sea Green)',
-        num: '7',
-        time: '07:30 AM - 09:00 AM',
-        gem: 'Pukhraj (Yellow Sapphire)',
-        mantra: 'Om Brihaspataye Namaha',
-        highlight: 'Intuition aur empathy charam par hogi. Spiritual kriyaon aur parivarik sukh me anandmay vriddhi hogi.',
-      },
-    };
-
-    const s = signProfiles[sign] || signProfiles['Scorpio'];
-
-    return {
-      sign,
-      date: dateStr,
-      title: `✨ ${s.rashi} Dainik Kundli Bhavishya`,
-      notificationSnippet: `${s.highlight.substring(0, 85)}... Shubh Rang: ${s.color.split(' ')[0]}.`,
-      overview: `Aaj ke din grahon ki dasha ${s.rashi} ke jaatakon ke liye anukool aur urja-dayak hai. ${s.highlight} Apne aatmavishwas ko banaye rakhein aur aalasy ko tyagein.`,
-      careerFinance: `Vyapar aur naukri dono me sthirta rahegi. Purane investments se labh ke sanket hain. Nayi yojanaon ko aage badhane ke liye shubh samay hai.`,
-      loveRelationship: `Aapke shant aur prem-may vyavahar se parivar me khushiyan badhengi. Jeevan-sathi ke saath vishwas aur nikat-ta me vriddhi hogi.`,
-      healthWellness: `Swasthya uttam bana rahega. Pratahkaal thoda dhyan aur surya namaskar karne se sharir aur aatma dono urjawaan rahenge.`,
-      luckyColor: s.color,
-      luckyNumber: s.num,
-      luckyTime: s.time,
-      luckyGemstone: s.gem,
-      cosmicMantra: s.mantra,
-    };
-  }
-
-  private static async callGeminiWithFallback(
-    params: { name: string; dob: string; time: string; place: string; imageBase64?: string; handSide?: string },
-    apiKey: string
-  ): Promise<RoyalPalmReadingResponse | null> {
-    const models = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash'];
-    const handLabel = params.handSide || 'Right Hand';
-
-    for (const model of models) {
+    for (const model of GEMINI_MODELS) {
       try {
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
-        const userPrompt = `
-MY DETAILS:
-Name: ${params.name}
-Date of birth: ${params.dob}
-Time of birth: ${params.time}
-Place of birth: ${params.place}
-Hand Side: ${handLabel}
-Attached: Photo of ${handLabel.toLowerCase()} palm.
-
-IMPORTANT: Carefully inspect the actual lines visible in this specific palm photo (curvature, depth, breaks, forks, mount fullness, finger length ratios) and tailor every palmLineInsight and prediction uniquely to THIS hand. Do not give generic boilerplate.
-
-Please provide the reading in positive Hinglish and return valid JSON with keys:
-{
-  "rashi": "Moon sign in Hinglish",
-  "lagna": "Ascendant in Hinglish",
-  "nakshatra": "Nakshatra name",
-  "personalityStrengths": ["Strength 1", "Strength 2", "Strength 3"],
-  "careerSummary": "Best fields description in Hinglish",
-  "careerGrowthYears": "Strongest growth years in Hinglish",
-  "loveNature": "Love nature description in Hinglish",
-  "idealPartner": "Ideal partner description in Hinglish",
-  "marriageAgeRange": "Likely age range",
-  "marriageLifeOutlook": "Married life outlook in Hinglish",
-  "wealthBuildingOutlook": "Money and wealth building in Hinglish",
-  "palmLineInsights": {
-    "Life Line": "specific observation from this palm photo in Hinglish",
-    "Heart Line": "specific observation from this palm photo in Hinglish",
-    "Head Line": "specific observation from this palm photo in Hinglish",
-    "Fate Line": "specific observation from this palm photo in Hinglish",
-    "Sun Mount": "specific observation from this palm photo in Hinglish"
-  },
-  "luckyNumber": "7",
-  "luckyColour": "Gold / Red",
-  "luckyDay": "Thursday",
-  "luckyGemstone": "Pukhraj / Yellow Sapphire",
-  "hinglishReading": "Full friendly conversational paragraph in Hinglish referencing both the palm lines observed and Kundli"
-}
-`;
-
-        const parts: any[] = [{ text: `${this.SYSTEM_PROMPT}\n\n${userPrompt}` }];
-
-        if (params.imageBase64 && params.imageBase64.length > 50) {
-          parts.push({
-            inline_data: {
-              mime_type: 'image/jpeg',
-              data: params.imageBase64.replace(/^data:image\/[a-z]+;base64,/, ''),
-            },
-          });
-        }
-
         const response = await fetch(url, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             contents: [{ parts }],
             generationConfig: {
-              temperature: 0.85,
+              temperature,
               response_mime_type: 'application/json',
             },
           }),
@@ -434,326 +134,573 @@ Please provide the reading in positive Hinglish and return valid JSON with keys:
           const data = (await response.json()) as any;
           const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
           if (text) {
-            const cleanJson = text.replace(/```json/g, '').replace(/```/g, '').trim();
-            const parsed = JSON.parse(cleanJson);
-            parsed.name = params.name;
-            parsed.dob = params.dob;
-            parsed.time = params.time;
-            parsed.place = params.place;
-            return parsed as RoyalPalmReadingResponse;
+            const cleanJson = text
+              .replace(/```json/g, '')
+              .replace(/```/g, '')
+              .trim();
+            return { json: JSON.parse(cleanJson), model };
           }
+        } else {
+          lastError = `Gemini ${model} returned HTTP ${response.status}`;
         }
-      } catch (_) {
-        // Try next model
+      } catch (err: any) {
+        lastError = err?.message || `Gemini ${model} error`;
       }
     }
-    return null;
+
+    throw new AiServiceUnavailableError(
+      `AI analysis could not be completed (${lastError}). Please retry.`
+    );
   }
 
-  private static computePalmBiometricSeeds(imageBase64?: string, handSide?: string): number[] {
-    const clean = (imageBase64 || '').replace(/^data:image\/[a-z]+;base64,/, '');
-    const handBias = (handSide || '').toLowerCase().includes('left') ? 131 : 17;
+  /**
+   * Genuine Vision AI Palm Reading:
+   * - Validates image presence & palm visibility
+   * - Rejects non-palm / blurry images
+   * - Stores user-specific reading in PostgreSQL (`palm_readings` + `feature_results`)
+   */
+  public static async generateRoyalReading(params: {
+    userId: string;
+    name: string;
+    dob: string;
+    time: string;
+    place: string;
+    imageBase64?: string;
+    handSide?: string;
+  }): Promise<RoyalPalmReadingResponse> {
+    const cleanBase64 = (params.imageBase64 || '').replace(
+      /^data:image\/[a-zA-Z0-9+.-]+;base64,/,
+      ''
+    );
 
-    if (clean.length < 64) {
-      return [0, 1, 2, 3, 4, 0];
+    if (cleanBase64.length < 100) {
+      throw new InvalidPalmImageError(
+        'A clear palm photograph is required for palm reading analysis.'
+      );
     }
 
-    // Sample 6 independent zones from the image payload (header-skipped to avoid JPEG header similarity)
-    const start = Math.min(200, Math.floor(clean.length * 0.1));
-    const usable = clean.length - start;
-    const zoneSize = Math.max(1, Math.floor(usable / 6));
-    const seeds: number[] = [];
+    const handLabel = params.handSide || 'Right Hand';
+    const imageHash = this.hashInput({
+      imageSha: crypto.createHash('sha256').update(cleanBase64).digest('hex'),
+      handLabel,
+      dob: params.dob,
+      time: params.time,
+      place: params.place,
+    });
 
-    for (let z = 0; z < 6; z++) {
-      let hash = 2166136261 ^ handBias ^ (z * 37);
-      const zoneStart = start + z * zoneSize;
-      const step = Math.max(1, Math.floor(zoneSize / 120));
-      for (let i = zoneStart; i < zoneStart + zoneSize && i < clean.length; i += step) {
-        hash ^= clean.charCodeAt(i);
-        hash = Math.imul(hash, 16777619);
-      }
-      // Include total length entropy so different images never collide
-      hash ^= clean.length * (z + 3);
-      seeds.push(Math.abs(hash >>> 0));
-    }
-
-    return seeds;
-  }
-
-  private static getVedicAttributes(day: number, month: number) {
-    if ((month === 3 && day >= 21) || (month === 4 && day <= 19)) {
-      return { rashi: 'Mesh (Aries)', lagna: 'Vrishchik (Scorpio)', nakshatra: 'Ashwini', luckyNumber: '9', luckyColour: 'Crimson Red & Gold', luckyDay: 'Mangalvar (Tuesday)', luckyGemstone: 'Red Coral (Moonga)' };
-    }
-    if ((month === 4 && day >= 20) || (month === 5 && day <= 20)) {
-      return { rashi: 'Vrishabha (Taurus)', lagna: 'Dhanu (Sagittarius)', nakshatra: 'Krittika', luckyNumber: '6', luckyColour: 'Emerald Green & White', luckyDay: 'Shukravar (Friday)', luckyGemstone: 'Diamond / Opal' };
-    }
-    if ((month === 5 && day >= 21) || (month === 6 && day <= 20)) {
-      return { rashi: 'Mithun (Gemini)', lagna: 'Kumbh (Aquarius)', nakshatra: 'Mrigashira', luckyNumber: '5', luckyColour: 'Amber & Emerald', luckyDay: 'Budhavar (Wednesday)', luckyGemstone: 'Emerald (Panna)' };
-    }
-    if ((month === 6 && day >= 21) || (month === 7 && day <= 22)) {
-      return { rashi: 'Kark (Cancer)', lagna: 'Meen (Pisces)', nakshatra: 'Pushya', luckyNumber: '2', luckyColour: 'Pearl White & Silver', luckyDay: 'Somvar (Monday)', luckyGemstone: 'Natural Pearl (Moti)' };
-    }
-    if ((month === 7 && day >= 23) || (month === 8 && day <= 22)) {
-      return { rashi: 'Simha (Leo)', lagna: 'Mesh (Aries)', nakshatra: 'Magha', luckyNumber: '1', luckyColour: 'Royal Gold & Saffron', luckyDay: 'Ravivar (Sunday)', luckyGemstone: 'Ruby (Manik)' };
-    }
-    if ((month === 8 && day >= 23) || (month === 9 && day <= 22)) {
-      return { rashi: 'Kanya (Virgo)', lagna: 'Vrishabha (Taurus)', nakshatra: 'Hasta', luckyNumber: '5', luckyColour: 'Sapphire Blue & Green', luckyDay: 'Budhavar (Wednesday)', luckyGemstone: 'Emerald (Panna)' };
-    }
-    if ((month === 9 && day >= 23) || (month === 10 && day <= 22)) {
-      return { rashi: 'Tula (Libra)', lagna: 'Mithun (Gemini)', nakshatra: 'Swati', luckyNumber: '6', luckyColour: 'Pastel Rose & Ivory', luckyDay: 'Shukravar (Friday)', luckyGemstone: 'Opal / White Sapphire' };
-    }
-    if ((month === 10 && day >= 23) || (month === 11 && day <= 21)) {
-      return { rashi: 'Vrishchik (Scorpio)', lagna: 'Simha (Leo)', nakshatra: 'Anuradha', luckyNumber: '9', luckyColour: 'Deep Maroon & Gold', luckyDay: 'Mangalvar (Tuesday)', luckyGemstone: 'Red Coral (Moonga)' };
-    }
-    if ((month === 11 && day >= 22) || (month === 12 && day <= 21)) {
-      return { rashi: 'Dhanu (Sagittarius)', lagna: 'Kanya (Virgo)', nakshatra: 'Moola', luckyNumber: '3', luckyColour: 'Saffron & Yellow Gold', luckyDay: 'Brihaspativar (Thursday)', luckyGemstone: 'Yellow Sapphire (Pukhraj)' };
-    }
-    if ((month === 12 && day >= 22) || (month === 1 && day <= 19)) {
-      return { rashi: 'Makar (Capricorn)', lagna: 'Tula (Libra)', nakshatra: 'Shravana', luckyNumber: '8', luckyColour: 'Royal Blue & Violet', luckyDay: 'Shanivar (Saturday)', luckyGemstone: 'Blue Sapphire (Neelam)' };
-    }
-    if ((month === 1 && day >= 20) || (month === 2 && day <= 18)) {
-      return { rashi: 'Kumbh (Aquarius)', lagna: 'Makar (Capricorn)', nakshatra: 'Dhanishta', luckyNumber: '8', luckyColour: 'Electric Blue & Silver', luckyDay: 'Shanivar (Saturday)', luckyGemstone: 'Amethyst / Neelam' };
-    }
-    return { rashi: 'Meen (Pisces)', lagna: 'Kark (Cancer)', nakshatra: 'Revati', luckyNumber: '3', luckyColour: 'Turmeric Yellow & Sea Green', luckyDay: 'Brihaspativar (Thursday)', luckyGemstone: 'Yellow Sapphire (Pukhraj)' };
-  }
-
-  private static synthesizeVedicReading(
-    name: string,
-    dob: string,
-    time: string,
-    place: string,
-    imageBase64?: string,
-    handSide?: string
-  ): RoyalPalmReadingResponse {
-    let day = 15;
-    let month = 6;
-    const parts = dob.split('/');
-    if (parts.length >= 2) {
-      day = parseInt(parts[0], 10) || 15;
-      month = parseInt(parts[1], 10) || 6;
-    }
-
-    const vedic = this.getVedicAttributes(day, month);
-    const seeds = this.computePalmBiometricSeeds(imageBase64, handSide);
-    const displayName = name.trim().length > 0 ? name.trim() : 'Cosmic Seeker';
-    const handLabel = (handSide || '').toLowerCase().includes('left') ? 'Left Hand (Janma & Subconscious Rekha)' : 'Right Hand (Karma & Active Destiny Rekha)';
-
-    const lifeLineVariants = [
-      'Deep, wide sweeping arc around Venus mount — zabardast physical stamina, strong immunity aur vibrant life energy darshata hai.',
-      'Crisp, unbroken curve with fine upward sister-line — high recovery power, disciplined routine aur steady long-term vitality ka sanket.',
-      'Broad, well-defined Life Line joining Head Line briefly — thoughtful shuruwat ke baad self-made independence aur travel yog.',
-      'Smooth semicircular arc with subtle Mercury branches — adaptable nature, sharp intuition aur active, healthy lifestyle.',
-      'Bold, deeply etched curve hugging the thumb base — grounded practicality, family devotion aur enduring inner strength.',
-      'Dual-forked ending near the wrist — foreign travel, spiritual awakening aur life ke second half me naye opportunities.',
-    ];
-
-    const heartLineVariants = [
-      'Jupiter mount ke neeche gracefully curve hoti hai — bohot loyal, idealistic aur dil se caring partner nature.',
-      'Saturn aur Jupiter mounts ke beech balanced ending — practical romance, deep trust aur mature emotional intelligence.',
-      'Long, expressive curve with upward branches — warmhearted personality, creative passion aur magnetic charm.',
-      'Straight, steady Heart Line — honest communication, clear boundaries aur dependable long-term commitment.',
-      'Deeply etched arc reaching high toward index finger — intense devotion, protective love aur strong family values.',
-      'Forked tip (Vishnu/Writer fork) near Jupiter mount — empathetic listener, harmonious relationships aur balanced emotions.',
-    ];
-
-    const headLineVariants = [
-      'Clear aur straight traverse across the palm — razor-sharp logic, analytical clarity aur decisive execution power.',
-      'Gentle downward slope toward Moon mount — vivid imagination, creative storytelling aur intuitive problem-solving.',
-      'Long Head Line separated slightly from Life Line — bold independent thinker, fearless decision-maker aur entrepreneurial spirit.',
-      'Deeply carved mid-palm line with upward Mercury branch — strong commercial acumen, negotiation skill aur sharp memory.',
-      'Balanced, slightly curved Head Line — rare blend of practical realism aur creative vision, ideal for leadership.',
-      'Fine, focused line ending below Apollo mount — artistic perfectionism, strategic patience aur deep concentration.',
-    ];
-
-    const fateLineVariants = [
-      'Clean upward vertical trajectory from wrist — apni mehnat se banayi gayi solid reputation aur steady career rise.',
-      'Moon mount se shuru hoti Fate Line — public recognition, creative fields ya foreign connections se badi safalta.',
-      'Life Line ke paas se nikalti Fate Line — family support aur early self-discipline se strong professional foundation.',
-      'Mid-palm se deepen hoti Fate Line — age 27 ke baad major career breakthrough aur sudden financial uplift.',
-      'Parallel Sun & Fate lines — multi-talented career path, respected authority aur dual income sources.',
-      'Strong central Saturn-bound Fate Line — structured growth, executive responsibility aur lasting legacy.',
-    ];
-
-    const mountVariants = [
-      'Sun (Apollo) & Jupiter mounts prominent — samaj me maan-samman, natural leadership aur artistic appreciation.',
-      'Venus & Moon mounts well-developed — magnetic aura, refined taste, travel love aur emotional warmth.',
-      'Mercury mount crisp with clear lines — persuasive speech, business intelligence aur fast learning ability.',
-      'Jupiter mount elevated — high ideals, teaching/advisory gift aur spiritual wisdom.',
-      'Upper Mars & Apollo mounts balanced — courage under pressure, competitive edge aur graceful poise.',
-      'Balanced Venus & Sun mounts — joyful social life, aesthetic sense aur prosperous domestic aura.',
-    ];
-
-    const strengthSets = [
-      [
-        'Strategic Clarity — Complex situations me bhi calm reh kar accurate decision lena',
-        'Magnetic Leadership — Apni positivity se team aur family ko inspire karna',
-        'Unshakeable Loyalty — Rishton me genuine care aur long-term commitment nibhana',
-      ],
-      [
-        'Creative Vision — Naye ideas ko practical reality me badalne ki rare capability',
-        'Emotional Intelligence — Dusron ki feelings aur unspoken intentions ko turant samajhna',
-        'Self-Made Grit — Har challenge ko stepping stone bana kar aage badhna',
-      ],
-      [
-        'Sharp Analytical Mind — Facts aur intuition dono ka balance karke sahi rasta chunna',
-        'Persuasive Charm — Baat-cheet aur networking se naye opportunities create karna',
-        'Inner Resilience — Mushkil waqt me bhi apna confidence aur smile banaye rakhna',
-      ],
-      [
-        'Independent Spirit — Apni terms par growth aur excellence achieve karne ka junoon',
-        'Generous Heart — Apne loved ones ke liye hamesha protective aur supportive rehna',
-        'Disciplined Focus — Lambe samay tak consistent mehnat se bade goals poore karna',
-      ],
-      [
-        'Intuitive Wisdom — Sahi mauke aur sahi logon ko pehchanne ki natural sense',
-        'Adaptable Energy — Naye environments aur responsibilities me turant dhal jana',
-        'Artistic Balance — Work aur personal life me harmony aur beauty maintain karna',
-      ],
-      [
-        'Fearless Initiative — Nayi shuruwat karne me kabhi peeche na hatne ki himmat',
-        'Deep Empathy — Sabko saath lekar chalne aur trust build karne ki kala',
-        'Wealth Instinct — Resources aur time ko smartly invest karne ki samajh',
-      ],
-    ];
-
-    const careerSummaries = [
-      'Technology, Product Leadership, Strategic Consulting aur Modern Business ventures me shandaar tarakki ke yog hain.',
-      'Finance, Analytics, Management, Law ya High-level Advisory roles me aapko vishesh safalta aur recognition milegi.',
-      'Creative Direction, Media, Design, Architecture ya Brand Building me aapka talent aapko alag pehchan dilayega.',
-      'Entrepreneurship, E-commerce, International Trade aur Digital Innovation me multiple growth avenues khulenge.',
-      'Healthcare, Education, Research, Psychology ya Mentoring fields me aap bohot bada positive impact banayenge.',
-      'Executive Management, Real Estate, Infrastructure aur Public Leadership me sthir aur uchh pad prapt hone ke yog hain.',
-    ];
-
-    const growthYearsList = [
-      'Age 26 se 35 ke beech aapke career me tez acceleration aur breakthrough opportunities aayengi.',
-      'Age 28 se 38 aapke professional life ka Golden Growth Phase rahega with strong recognition.',
-      'Age 25 se 33 me solid foundation banega, aur 34 ke baad peak authority aur wealth milegi.',
-      'Age 29 se 40 aapke life ka sabse rewarding phase hoga — leadership aur expansion ke yog.',
-      'Age 24 se 32 me rapid skill rise aur 33 se 42 ke beech major financial milestones achieve honge.',
-      'Age 27 se 37 aapke liye game-changer period rahega jahan mehnat ka double fal milega.',
-    ];
-
-    const loveNatures = [
-      'Pyaar me aap bohot sincere, loyal aur protective hain. Aap genuine emotional depth aur respect ko sabse upar rakhte hain.',
-      'Aap romantic hone ke saath-saath practical bhi hain — actions se apna pyaar aur care dikhate hain.',
-      'Aap expressive, warm aur affectionate partner hain jo rishton me freshness aur laughter banaye rakhte hain.',
-      'Aap trust aur intellectual bonding ko priority dete hain; ek baar dil jud jaye toh poori zindagi saath nibhate hain.',
-      'Aap soulful, empathetic aur thoughtful hain — partner ke bina kahe unki zaroorat samajh lete hain.',
-      'Aap passionate aur devoted hain; relationship me mutual growth aur honest communication aapki taqat hai.',
-    ];
-
-    const idealPartners = [
-      'Ek mature, supportive aur emotionally balanced partner jo aapke dreams ko barabar respect de.',
-      'Ek witty, intelligent aur warm-hearted companion jinke saath har din ek nayi adventure lage.',
-      'Ek calm, grounded aur family-oriented partner jo ghar me peace aur positivity laye.',
-      'Ek ambitious, honest aur caring soul jo aapki independence aur ambition dono ko appreciate kare.',
-      'Ek creative, affectionate aur understanding partner jo har phase me aapka sabse bada cheerleader bane.',
-      'Ek loyal, confident aur spiritually aligned jeevan-sathi jinke saath deep harmony rahe.',
-    ];
-
-    const marriageAgeRanges = [
-      '25 se 28 saal ke beech shubh vivah yog',
-      '26 se 29 saal ke beech mangal vivah yog',
-      '27 se 30 saal ke beech uttam vivah yog',
-      '24 se 28 saal ke beech shubh sanyog',
-      '26 se 31 saal ke beech sthir aur shubh vivah yog',
-      '25 se 29 saal ke beech prem aur vivah yog',
-    ];
-
-    const marriageOutlooks = [
-      'Mutual respect, warm communication aur shared goals ke saath ek sukhad aur balanced married life rahegi.',
-      'Partner ke aane ke baad aapke luck aur financial stability me visible positive boost aayega.',
-      'Aapsi samajh, travel aur peaceful family bonding se ghar me hamesha khushiyon ka mahaul rahega.',
-      'Deep friendship aur trust par tiki hui ek modern, harmonious aur supportive grihastha life.',
-      'Emotional security aur steady prosperity ke saath rishta waqt ke saath aur gehra hota jayega.',
-      'Shared values aur unconditional support se aap dono milkar ek strong, respected family build karenge.',
-    ];
-
-    const wealthOutlooks = [
-      'Early 30s ke baad dual income streams aur smart equity/property investments se steady wealth build hogi.',
-      'Aapki Fate aur Sun lines dikhati hain ki self-earned savings aur disciplined planning se strong net worth banegi.',
-      'Mid-career me business/consulting side-ventures se unexpected financial gains aur long-term security milegi.',
-      'Gradual, rock-solid wealth accumulation — bina unnecessary risk ke aap real assets create karenge.',
-      'Creative ya technical expertise ko monetize karke 30s me rapid financial upliftment ke yog hain.',
-      'Smart diversification aur family support se aap comfortable, abundant lifestyle achieve karenge.',
-    ];
-
-    const lifeText = lifeLineVariants[seeds[0] % lifeLineVariants.length];
-    const heartText = heartLineVariants[seeds[1] % heartLineVariants.length];
-    const headText = headLineVariants[seeds[2] % headLineVariants.length];
-    const fateText = fateLineVariants[seeds[3] % fateLineVariants.length];
-    const mountText = mountVariants[seeds[4] % mountVariants.length];
-    const arch = seeds[5];
-
-    const strengths = strengthSets[arch % strengthSets.length];
-    const careerSummary = careerSummaries[(arch + seeds[3]) % careerSummaries.length];
-    const careerGrowthYears = growthYearsList[(arch + seeds[0]) % growthYearsList.length];
-    const loveNature = loveNatures[(arch + seeds[1]) % loveNatures.length];
-    const idealPartner = idealPartners[(arch + seeds[4]) % idealPartners.length];
-    const marriageAgeRange = marriageAgeRanges[(arch + seeds[1] + seeds[2]) % marriageAgeRanges.length];
-    const marriageLifeOutlook = marriageOutlooks[(arch + seeds[1]) % marriageOutlooks.length];
-    const wealthBuildingOutlook = wealthOutlooks[(arch + seeds[3]) % wealthOutlooks.length];
-
-    const hinglishNarrative = `
-Namaste ${displayName} ji! Aapke ${handLabel} ki rekhaayein aur ${vedic.rashi} Kundli ka combination ek unique aur shubh cosmic pattern dikhata hai.
-
-Aapki Kundli ke hisaab se Moon sign ${vedic.rashi}, Lagna ${vedic.lagna} aur ${vedic.nakshatra} nakshatra aapke personality ko distinctive depth aur clarity dete hain.
-
-Haath ki rekhaon ka analysis:
-• Life Line: ${lifeText}
-• Heart Line: ${heartText}
-• Head Line: ${headText}
-• Fate Line: ${fateText}
-
-Career & Destiny: ${careerSummary} ${careerGrowthYears}
-
-Love, Marriage & Wealth: ${loveNature} ${marriageLifeOutlook} ${wealthBuildingOutlook}
-`.trim();
-
-    return {
-      name: displayName,
-      dob,
-      time,
-      place,
-      rashi: vedic.rashi,
-      lagna: vedic.lagna,
-      nakshatra: vedic.nakshatra,
-      personalityStrengths: strengths,
-      careerSummary,
-      careerGrowthYears,
-      loveNature,
-      idealPartner,
-      marriageAgeRange,
-      marriageLifeOutlook,
-      wealthBuildingOutlook,
-      palmLineInsights: {
-        'Life Line': lifeText,
-        'Heart Line': heartText,
-        'Head Line': headText,
-        'Fate Line': fateText,
-        'Sun Mount': mountText,
+    // Return cached reading ONLY if exact same user, image, handSide, and birth details
+    const cached = await this.prisma.featureResult.findFirst({
+      where: {
+        userId: params.userId,
+        featureType: 'palm_reading',
+        inputHash: imageHash,
+        status: 'completed',
       },
-      luckyNumber: vedic.luckyNumber,
-      luckyColour: vedic.luckyColour,
-      luckyDay: vedic.luckyDay,
-      luckyGemstone: vedic.luckyGemstone,
-      hinglishReading: hinglishNarrative,
+      orderBy: { createdAt: 'desc' },
+    });
+
+    if (cached && cached.resultContent && typeof cached.resultContent === 'object') {
+      return cached.resultContent as unknown as RoyalPalmReadingResponse;
+    }
+
+    const prompt = `
+You are an expert Vedic palmist and astrologer. Inspect the attached photograph carefully.
+
+STEP 1 — IMAGE VALIDATION:
+Determine if this image clearly shows an open human palm (${handLabel}) with sufficient lighting and focus to inspect palm lines.
+- If this is NOT a human palm (e.g., face, wall, object, blank/dark image) OR is far too blurry/obscured to see any palm lines, set "isValidPalm": false and explain why in "rejectionReason".
+- Do NOT fabricate or guess lines that are not visible! If a specific line (such as Fate Line) is faint or not clearly visible in the photo, explicitly state that it is faint or not clearly visible in this photo.
+
+STEP 2 — GENUINE PALM + VEDIC ANALYSIS (only if isValidPalm is true):
+User Birth Info: Name="${params.name}", DOB="${params.dob}", Time="${params.time}", Place="${params.place}", Hand="${handLabel}".
+Keep everything respectful, encouraging, and grounded in what is actually visible. Do not predict illness, accidents, or death. Write insights in clear Hinglish.
+
+Return strictly valid JSON:
+{
+  "isValidPalm": true,
+  "rejectionReason": "",
+  "clarityNote": "Brief honest assessment of photo lighting/focus and which lines are clearly visible vs faint",
+  "palmShape": "Observed palm/finger proportion (e.g. Earth/Air/Fire/Water palm)",
+  "rashi": "Moon sign in Hinglish based on birth details (or 'Birth time/place needed for exact Rashi' if incomplete)",
+  "lagna": "Ascendant (or note if birth time is missing/approximate)",
+  "nakshatra": "Nakshatra name",
+  "personalityStrengths": ["Strength 1", "Strength 2", "Strength 3"],
+  "careerSummary": "Career guidance in Hinglish referencing observed Head/Fate lines",
+  "careerGrowthYears": "Growth outlook",
+  "loveNature": "Relationship tendencies referencing observed Heart line",
+  "idealPartner": "Partner compatibility outlook",
+  "marriageAgeRange": "General timeframe",
+  "marriageLifeOutlook": "Married life outlook in Hinglish",
+  "wealthBuildingOutlook": "Financial outlook in Hinglish",
+  "palmLineInsights": {
+    "Life Line": "Specific observation from this photo (or state if obscured)",
+    "Heart Line": "Specific observation from this photo (or state if obscured)",
+    "Head Line": "Specific observation from this photo (or state if obscured)",
+    "Fate Line": "Specific observation from this photo (or state if faint/not visible)",
+    "Visible Mounts": "Observation of Venus/Jupiter/Apollo/Moon mounts visible"
+  },
+  "luckyNumber": "Number",
+  "luckyColour": "Color",
+  "luckyDay": "Day",
+  "luckyGemstone": "Gemstone",
+  "hinglishReading": "Personalized 2-3 paragraph Hinglish summary referencing specific visual traits of THIS palm photo"
+}
+`;
+
+    const parts = [
+      { text: prompt },
+      {
+        inline_data: {
+          mime_type: 'image/jpeg',
+          data: cleanBase64,
+        },
+      },
+    ];
+
+    const { json: parsed, model } = await this.callGeminiJson(parts, 0.5);
+
+    if (parsed.isValidPalm === false) {
+      throw new InvalidPalmImageError(
+        parsed.rejectionReason ||
+          'Palm lines are not clearly visible in this photo. Please retake in bright light with your palm open.'
+      );
+    }
+
+    const reading: RoyalPalmReadingResponse = {
+      isValidPalm: true,
+      clarityNote: parsed.clarityNote || 'Palm lines inspected from uploaded image.',
+      handSide: handLabel,
+      name: params.name,
+      dob: params.dob,
+      time: params.time,
+      place: params.place,
+      palmShape: parsed.palmShape,
+      rashi: parsed.rashi || 'Based on provided birth details',
+      lagna: parsed.lagna || 'Based on provided birth details',
+      nakshatra: parsed.nakshatra || 'Based on provided birth details',
+      personalityStrengths: Array.isArray(parsed.personalityStrengths)
+        ? parsed.personalityStrengths.map(String)
+        : [],
+      careerSummary: String(parsed.careerSummary || ''),
+      careerGrowthYears: String(parsed.careerGrowthYears || ''),
+      loveNature: String(parsed.loveNature || ''),
+      idealPartner: String(parsed.idealPartner || ''),
+      marriageAgeRange: String(parsed.marriageAgeRange || ''),
+      marriageLifeOutlook: String(parsed.marriageLifeOutlook || ''),
+      wealthBuildingOutlook: String(parsed.wealthBuildingOutlook || ''),
+      palmLineInsights:
+        parsed.palmLineInsights && typeof parsed.palmLineInsights === 'object'
+          ? Object.fromEntries(
+              Object.entries(parsed.palmLineInsights).map(([k, v]) => [k, String(v)])
+            )
+          : {},
+      luckyNumber: String(parsed.luckyNumber || ''),
+      luckyColour: String(parsed.luckyColour || ''),
+      luckyDay: String(parsed.luckyDay || ''),
+      luckyGemstone: String(parsed.luckyGemstone || ''),
+      hinglishReading: String(parsed.hinglishReading || ''),
+      provider: 'gemini',
+      modelVersion: model,
     };
+
+    // Store privately per authenticated user (no public image URL)
+    await this.prisma.$transaction(async (tx) => {
+      await tx.palmReading.create({
+        data: {
+          userId: params.userId,
+          imageUrl: null, // Never expose private palm photo via public URL
+          step1Text: reading as any,
+          step2Chart: {
+            handSide: handLabel,
+            clarityNote: reading.clarityNote,
+            palmShape: reading.palmShape,
+            modelVersion: model,
+          },
+        },
+      });
+
+      await tx.featureResult.create({
+        data: {
+          userId: params.userId,
+          featureType: 'palm_reading',
+          inputHash: imageHash,
+          inputSummary: {
+            handSide: handLabel,
+            dob: params.dob,
+            time: params.time,
+            place: params.place,
+          },
+          resultContent: reading as any,
+          provider: 'gemini',
+          modelVersion: model,
+          status: 'completed',
+        },
+      });
+    });
+
+    return reading;
   }
 
-  private static synthesizeAstrologerReply(query: string, expertName: string): string {
-    const q = query.toLowerCase();
+  /**
+   * Context-aware AI Astrologer chat with per-user isolated conversation history
+   * and optional verified Kundli context. Never returns canned fallback replies.
+   */
+  public static async chatWithAstrologer(params: {
+    userId: string;
+    expertId: string;
+    expertName: string;
+    expertSpec: string;
+    message: string;
+  }): Promise<string> {
+    const apiKey = this.requireApiKey();
 
-    if (q.includes('career') || q.includes('job') || q.includes('promotion')) {
-      return `Dekhiye jatak ji, aapki kundli me 10th house me Brihaspati (Jupiter) ka shubh prabhav hai. Agle kuch mahino me career me naye dwar khulne wale hain. Pratahkaal Surya Dev ko taambe ke lote se jal arpit karein aur 'Om Suryaya Namaha' ka jaap karein.`;
+    // Load only THIS user's isolated conversation history and latest Kundli
+    const [recentHistory, latestKundli, user] = await Promise.all([
+      this.prisma.aiConversationMessage.findMany({
+        where: { userId: params.userId, expertId: params.expertId },
+        orderBy: { createdAt: 'desc' },
+        take: 10,
+      }),
+      this.prisma.kundliProfile.findFirst({
+        where: { userId: params.userId },
+        orderBy: { createdAt: 'desc' },
+      }),
+      this.prisma.user.findUnique({ where: { id: params.userId } }),
+    ]);
+
+    const orderedHistory = recentHistory.reverse().map((m) => ({
+      role: m.role === 'model' ? ('model' as const) : ('user' as const),
+      parts: [{ text: m.content }],
+    }));
+
+    const kundliContext = latestKundli
+      ? `Verified User Kundli Context: Name=${latestKundli.personName}, DOB=${latestKundli.dob}, TOB=${latestKundli.tob}, POB=${latestKundli.pob}, Rashi=${latestKundli.rashi}, Lagna=${latestKundli.lagna}, Nakshatra=${latestKundli.nakshatra}.`
+      : `User has not saved a Kundli chart yet (Zodiac on profile: ${user?.zodiacSign || 'Not provided'}).`;
+
+    const personaPrompt = `
+You are ${params.expertName}, an AI Vedic astrology assistant specializing in ${params.expertSpec}.
+${kundliContext}
+
+STRICT RULES:
+1. Answer the user's ACTUAL question directly and thoughtfully in respectful Hinglish.
+2. Only cite planetary positions or Kundli details from the Verified User Kundli Context above. If birth details are missing, politely say so and give general Vedic principles without fabricating a birth chart.
+3. Disclose uncertainty clearly — never present astrological speculation as guaranteed fact.
+4. Do not predict death, terminal illness, or accidents.
+5. Keep responses concise (2-3 paragraphs).
+`;
+
+    const contents = [
+      { role: 'user', parts: [{ text: personaPrompt }] },
+      {
+        role: 'model',
+        parts: [
+          {
+            text: `Pranam! Main ${params.expertName} hoon. Aapka prashna sunne ke liye taiyar hoon.`,
+          },
+        ],
+      },
+      ...orderedHistory,
+      { role: 'user', parts: [{ text: params.message }] },
+    ];
+
+    let lastError = 'AI request failed';
+    for (const model of GEMINI_MODELS) {
+      try {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+        const response = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents,
+            generationConfig: { temperature: 0.75, maxOutputTokens: 600 },
+          }),
+        });
+
+        if (response.ok) {
+          const data = (await response.json()) as any;
+          const reply = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+          if (reply) {
+            await this.prisma.aiConversationMessage.createMany({
+              data: [
+                {
+                  userId: params.userId,
+                  expertId: params.expertId,
+                  role: 'user',
+                  content: params.message,
+                },
+                {
+                  userId: params.userId,
+                  expertId: params.expertId,
+                  role: 'model',
+                  content: reply,
+                },
+              ],
+            });
+            return reply;
+          }
+        } else {
+          lastError = `HTTP ${response.status}`;
+        }
+      } catch (err: any) {
+        lastError = err?.message || 'Network error';
+      }
     }
-    if (q.includes('marriage') || q.includes('love') || q.includes('shadi')) {
-      return `Vivah aur prem ke sambandh me aapka Shukra (Venus) kafi balwaan hai. Prem sambandhon me sthirta aayegi aur 26-29 saal me vivah ke atyant shubh yog ban rahe hain. Shukravar ke din chawal ya safed vastu ka daan karein.`;
+
+    throw new AiServiceUnavailableError(
+      `AI astrologer is temporarily unavailable (${lastError}). Please retry.`
+    );
+  }
+
+  /**
+   * Generates a personalised Daily, Weekly, or Monthly horoscope using Gemini AI
+   * and user-specific context. Never returns static/shared boilerplate.
+   */
+  public static async generateDailyHoroscope(params: {
+    userId?: string;
+    zodiacSign: string;
+    period?: string;
+    name?: string;
+    date?: string;
+    interests?: string[];
+  }): Promise<PersonalizedHoroscopeResult> {
+    const sign = params.zodiacSign || 'Scorpio';
+    const period = params.period || 'Today';
+    const now = new Date();
+    const dateStr = params.date || now.toISOString().split('T')[0];
+
+    let birthContext = '';
+    let seekerName = params.name || 'Cosmic Seeker';
+
+    if (params.userId) {
+      const [user, kundli] = await Promise.all([
+        this.prisma.user.findUnique({ where: { id: params.userId } }),
+        this.prisma.kundliProfile.findFirst({
+          where: { userId: params.userId },
+          orderBy: { createdAt: 'desc' },
+        }),
+      ]);
+      if (user?.displayName) seekerName = user.displayName;
+      if (kundli) {
+        birthContext = `User Birth Context: Rashi=${kundli.rashi}, Lagna=${kundli.lagna}, Nakshatra=${kundli.nakshatra}, DOB=${kundli.dob}.`;
+      }
     }
-    if (q.includes('money') || q.includes('wealth') || q.includes('paisa') || q.includes('finance')) {
-      return `Dhan sthiti ke liye aapka labha sthan sakriya hai. Apne aavashyak kharchon par dhyan dein. Shukravar ko Mata Laxmi ke samaksh ghee ka deepak jalayein, dhan ki varsha ke shubh yog banenge.`;
+
+    const periodKey =
+      period.toLowerCase().includes('week')
+        ? `${now.getUTCFullYear()}-W${Math.ceil(now.getUTCDate() / 7)}-${now.getUTCMonth() + 1}`
+        : period.toLowerCase().includes('month')
+          ? `${now.getUTCFullYear()}-${now.getUTCMonth() + 1}`
+          : dateStr;
+
+    const inputHash = this.hashInput({
+      userId: params.userId || 'public',
+      sign,
+      period,
+      periodKey,
+      birthContext,
+      interests: params.interests || [],
+    });
+
+    if (params.userId) {
+      const cached = await this.prisma.featureResult.findFirst({
+        where: {
+          userId: params.userId,
+          featureType: 'horoscope',
+          inputHash,
+          status: 'completed',
+        },
+        orderBy: { createdAt: 'desc' },
+      });
+      if (cached && cached.resultContent) {
+        return cached.resultContent as unknown as PersonalizedHoroscopeResult;
+      }
     }
-    return `Namaste! ${expertName} yahan hain. Aapke grahon ki dasha kehti hai ki kathinaiyan shighra hi door hongi. Niyamit roop se dhyan karein aur 'Om Namah Shivaya' ka smaran karein. Har karya me safalta prapt hogi.`;
+
+    const prompt = `
+You are an authentic Vedic astrologer. Generate a personalised ${period} horoscope in clear, warm Hinglish.
+SEEKER: ${seekerName}
+ZODIAC SIGN: ${sign}
+PERIOD: ${period} (${periodKey})
+${birthContext}
+INTERESTS: ${(params.interests || []).join(', ') || 'Career, Relationships, Wellbeing'}
+
+RULES:
+1. Tailor the reading to ${sign}, the ${period} timeframe, and the user's birth context if provided.
+2. Do NOT fabricate fake astronomical transits or claim outcomes are guaranteed.
+3. Do NOT predict illness, accidents, or death.
+4. Return strictly valid JSON:
+{
+  "sign": "${sign}",
+  "period": "${period}",
+  "date": "${dateStr}",
+  "title": "Short inspiring title",
+  "notificationSnippet": "1-2 line summary (max 120 chars)",
+  "overview": "General outlook for ${period} (2-3 sentences)",
+  "careerFinance": "Career and finance guidance (2-3 sentences)",
+  "loveRelationship": "Relationships guidance (2 sentences)",
+  "healthWellness": "Health and wellbeing guidance (2 sentences)",
+  "personalGrowth": "Personal & spiritual growth guidance (2 sentences)",
+  "luckyColor": "Color",
+  "luckyNumber": "Number",
+  "luckyTime": "Time window",
+  "luckyGemstone": "Gemstone",
+  "cosmicMantra": "Vedic mantra"
+}
+`;
+
+    const { json: parsed, model } = await this.callGeminiJson([{ text: prompt }], 0.8);
+
+    const result: PersonalizedHoroscopeResult = {
+      sign: parsed.sign || sign,
+      period: parsed.period || period,
+      date: parsed.date || dateStr,
+      title: String(parsed.title || `${sign} ${period} Forecast`),
+      notificationSnippet: String(parsed.notificationSnippet || ''),
+      overview: String(parsed.overview || ''),
+      careerFinance: String(parsed.careerFinance || ''),
+      loveRelationship: String(parsed.loveRelationship || ''),
+      healthWellness: String(parsed.healthWellness || ''),
+      personalGrowth: String(parsed.personalGrowth || ''),
+      luckyColor: String(parsed.luckyColor || ''),
+      luckyNumber: String(parsed.luckyNumber || ''),
+      luckyTime: String(parsed.luckyTime || ''),
+      luckyGemstone: String(parsed.luckyGemstone || ''),
+      cosmicMantra: String(parsed.cosmicMantra || ''),
+      disclaimer:
+        'Astrological horoscopes are offered for reflection and guidance; outcomes are not guaranteed.',
+      provider: 'gemini',
+      modelVersion: model,
+    };
+
+    if (params.userId) {
+      await this.prisma.featureResult
+        .create({
+          data: {
+            userId: params.userId,
+            featureType: 'horoscope',
+            inputHash,
+            inputSummary: { sign, period, periodKey },
+            resultContent: result as any,
+            provider: 'gemini',
+            modelVersion: model,
+            status: 'completed',
+          },
+        })
+        .catch(() => {});
+    }
+
+    return result;
+  }
+
+  /**
+   * Input-dependent Vastu Shastra analysis with optional floor-plan image inspection.
+   * Distinguishes traditional Vastu principles from practical/scientific architectural facts.
+   */
+  public static async analyzeVastu(params: {
+    userId: string;
+    propertyType: string;
+    roomOrArea: string;
+    orientation: string;
+    entranceDirection: string;
+    roomArrangement?: string;
+    concern?: string;
+    floorPlanBase64?: string;
+  }): Promise<VastuAnalysisResult> {
+    const cleanPlan = (params.floorPlanBase64 || '').replace(
+      /^data:image\/[a-zA-Z0-9+.-]+;base64,/,
+      ''
+    );
+
+    const inputHash = this.hashInput({
+      propertyType: params.propertyType,
+      roomOrArea: params.roomOrArea,
+      orientation: params.orientation,
+      entranceDirection: params.entranceDirection,
+      roomArrangement: params.roomArrangement || '',
+      concern: params.concern || '',
+      hasPlan: cleanPlan.length > 100
+        ? crypto.createHash('sha256').update(cleanPlan).digest('hex')
+        : 'none',
+    });
+
+    const prompt = `
+You are a Vastu Shastra & spatial wellness advisor.
+Analyze ONLY the actual submitted property details below (and the attached floor plan image if provided).
+
+SUBMITTED DETAILS:
+- Property Type: ${params.propertyType}
+- Room / Area Analysed: ${params.roomOrArea}
+- Overall Orientation: ${params.orientation}
+- Main Entrance Direction: ${params.entranceDirection}
+- Room Arrangement: ${params.roomArrangement || 'Not specified'}
+- Specific Concern: ${params.concern || 'General harmony'}
+
+RULES:
+1. Base recommendations strictly on these inputs — do NOT give generic boilerplate.
+2. Clearly separate traditional Vastu recommendations from scientifically established architectural/ergonomic facts (such as natural daylight, ventilation, acoustics, clutter reduction).
+3. If a floor plan image is attached, inspect ONLY what is actually visible. Never claim to detect dimensions or compass directions that are not clearly marked on the image; list any missing details in "missingInformation".
+4. Return strictly valid JSON:
+{
+  "vastuScore": 78,
+  "summary": "Specific 2-3 sentence assessment for this ${params.propertyType} (${params.roomOrArea})",
+  "traditionalRecommendations": ["Recommendation 1", "Recommendation 2", "Recommendation 3"],
+  "scientificAndPracticalNotes": ["Practical lighting/ventilation/layout fact 1", "Fact 2"],
+  "missingInformation": ["Any missing compass/measurement info needed for deeper accuracy"],
+  "floorPlanObservation": "What is visible in the floor plan (or empty string if none attached)"
+}
+`;
+
+    const parts: any[] = [{ text: prompt }];
+    if (cleanPlan.length > 100) {
+      parts.push({
+        inline_data: {
+          mime_type: 'image/jpeg',
+          data: cleanPlan,
+        },
+      });
+    }
+
+    const { json: parsed, model } = await this.callGeminiJson(parts, 0.5);
+
+    const result: VastuAnalysisResult = {
+      vastuScore: Math.max(0, Math.min(100, Number(parsed.vastuScore) || 70)),
+      summary: String(parsed.summary || ''),
+      traditionalRecommendations: Array.isArray(parsed.traditionalRecommendations)
+        ? parsed.traditionalRecommendations.map(String)
+        : [],
+      scientificAndPracticalNotes: Array.isArray(parsed.scientificAndPracticalNotes)
+        ? parsed.scientificAndPracticalNotes.map(String)
+        : [],
+      missingInformation: Array.isArray(parsed.missingInformation)
+        ? parsed.missingInformation.map(String)
+        : [],
+      floorPlanObservation: parsed.floorPlanObservation
+        ? String(parsed.floorPlanObservation)
+        : undefined,
+      provider: 'gemini',
+      modelVersion: model,
+    };
+
+    await this.prisma.featureResult
+      .create({
+        data: {
+          userId: params.userId,
+          featureType: 'vastu',
+          inputHash,
+          inputSummary: {
+            propertyType: params.propertyType,
+            roomOrArea: params.roomOrArea,
+            orientation: params.orientation,
+            entranceDirection: params.entranceDirection,
+          },
+          resultContent: result as any,
+          provider: 'gemini',
+          modelVersion: model,
+          status: 'completed',
+        },
+      })
+      .catch(() => {});
+
+    return result;
   }
 }

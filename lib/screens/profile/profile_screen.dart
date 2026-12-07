@@ -243,6 +243,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             style: ElevatedButton.styleFrom(backgroundColor: AppTheme.errorRed),
             onPressed: () async {
               Navigator.pop(ctx);
+              await context.read<SubscriptionProvider>().clearOnLogout();
               await auth.logout();
               if (context.mounted) context.go('/auth');
             },
@@ -485,7 +486,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       ),
                       const SizedBox(height: 14),
 
-                      // ── Astrologer Consultation Wallet Card ──────
+                      // ── Subscription & Reports Summary Card ──────
                       Container(
                         padding: const EdgeInsets.all(16),
                         decoration: BoxDecoration(
@@ -509,7 +510,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                     ),
                                   ),
                                   child: const Icon(
-                                    Icons.account_balance_wallet_rounded,
+                                    Icons.workspace_premium_rounded,
                                     color: AppTheme.starGold,
                                     size: 22,
                                   ),
@@ -519,7 +520,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text(
-                                      'Consultation Wallet',
+                                      'Plan: ${sub.currentPlan}',
                                       style: GoogleFonts.outfit(
                                         fontSize: 14,
                                         fontWeight: FontWeight.w700,
@@ -527,7 +528,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                       ),
                                     ),
                                     Text(
-                                      '${auth.walletMinutes} Minutes Available',
+                                      '${sub.ownedReports.length} Reports Unlocked',
                                       style: GoogleFonts.outfit(
                                         fontSize: 12,
                                         color: AppTheme.starGold,
@@ -551,7 +552,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                               ),
                               onPressed: () => context.go('/subscribe'),
                               child: Text(
-                                'Recharge',
+                                sub.isSubscribed ? 'Manage' : 'Upgrade',
                                 style: GoogleFonts.outfit(
                                   fontSize: 12,
                                   fontWeight: FontWeight.w600,
@@ -680,7 +681,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                     ),
                                   ),
                                   value: notif.dailyHoroscopeAlert,
-                                  activeColor: AppTheme.starGold,
+                                  activeThumbColor: AppTheme.starGold,
                                   onChanged: (val) =>
                                       notif.updateSettings(dailyHoroscope: val),
                                 ),
@@ -705,7 +706,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                     ),
                                   ),
                                   value: notif.rahuKaalAlert,
-                                  activeColor: AppTheme.starGold,
+                                  activeThumbColor: AppTheme.starGold,
                                   onChanged: (val) =>
                                       notif.updateSettings(rahuKaal: val),
                                 ),

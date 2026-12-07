@@ -1,8 +1,11 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
-import '../../core/theme/app_theme.dart';
+import 'package:image_picker/image_picker.dart';
 import '../../core/constants/app_constants.dart';
+import '../../core/theme/app_theme.dart';
+import '../../services/astrozen_api_service.dart';
 import '../../widgets/common/star_background.dart';
 
 class VastuScreen extends StatefulWidget {
@@ -15,11 +18,34 @@ class VastuScreen extends StatefulWidget {
 class _VastuScreenState extends State<VastuScreen>
     with SingleTickerProviderStateMixin {
   late TabController _tabController;
-  String? _mainDoorDir = 'North';
-  String? _kitchenDir = 'SouthEast';
-  String? _masterBedDir = 'SouthWest';
-  bool _analysisReady = true;
-  int _vastuScore = 85;
+
+  String _propertyType = 'Apartment / Flat';
+  String _roomOrArea = 'Full Home';
+  String _orientation = 'North';
+  String _entranceDirection = 'NorthEast';
+  final _arrangementCtrl = TextEditingController();
+  final _concernCtrl = TextEditingController();
+  File? _floorPlanImage;
+
+  bool _isAnalyzing = false;
+  String? _errorMessage;
+  Map<String, dynamic>? _vastuResult;
+
+  static const List<String> _propertyTypes = [
+    'Apartment / Flat',
+    'Independent House',
+    'Office / Workspace',
+    'Residential Plot',
+  ];
+
+  static const List<String> _rooms = [
+    'Full Home',
+    'Living Room',
+    'Kitchen',
+    'Master Bedroom',
+    'Home Office / Study',
+    'Prayer / Pooja Room',
+  ];
 
   @override
   void initState() {
@@ -30,31 +56,59 @@ class _VastuScreenState extends State<VastuScreen>
   @override
   void dispose() {
     _tabController.dispose();
+    _arrangementCtrl.dispose();
+    _concernCtrl.dispose();
     super.dispose();
   }
 
-  void _analyzeVastu() {
-    int score = 50;
-    if (_mainDoorDir == 'North' ||
-        _mainDoorDir == 'East' ||
-        _mainDoorDir == 'NorthEast') {
-      score += 20;
+  Future<void> _pickFloorPlan() async {
+    final picker = ImagePicker();
+    final img = await picker.pickImage(
+      source: ImageSource.gallery,
+      maxWidth: 1024,
+      maxHeight: 1024,
+      imageQuality: 80,
+    );
+    if (img != null && mounted) {
+      setState(() => _floorPlanImage = File(img.path));
     }
-    if (_kitchenDir == 'SouthEast') {
-      score += 15;
-    }
-    if (_masterBedDir == 'South' || _masterBedDir == 'SouthWest') {
-      score += 15;
-    }
+  }
+
+  Future<void> _analyzeVastu() async {
+    if (_isAnalyzing) return;
     setState(() {
-      _vastuScore = score.clamp(0, 100);
-      _analysisReady = true;
+      _isAnalyzing = true;
+      _errorMessage = null;
     });
+
+    try {
+      final res = await AstrozenApiService.analyzeVastu(
+        propertyType: _propertyType,
+        roomOrArea: _roomOrArea,
+        orientation: _orientation,
+        entranceDirection: _entranceDirection,
+        roomArrangement: _arrangementCtrl.text,
+        concern: _concernCtrl.text,
+        floorPlanImage: _floorPlanImage,
+      );
+      if (!mounted) return;
+      setState(() {
+        _vastuResult = res;
+        _isAnalyzing = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _errorMessage = e.toString().replaceFirst('Exception: ', '');
+        _isAnalyzing = false;
+      });
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     const dirs = AppConstants.vastuDirections;
+
     return Scaffold(
       body: Stack(
         children: [
@@ -114,7 +168,7 @@ class _VastuScreenState extends State<VastuScreen>
                   labelColor: AppTheme.starGold,
                   unselectedLabelColor: AppTheme.textMuted,
                   tabs: const [
-                    Tab(text: 'Home Assessment'),
+                    Tab(text: 'Custom Assessment'),
                     Tab(text: 'Direction Reference'),
                   ],
                 ),
@@ -123,163 +177,8 @@ class _VastuScreenState extends State<VastuScreen>
                   child: TabBarView(
                     controller: _tabController,
                     children: [
-                      // Assessment
-                      SingleChildScrollView(
-                        padding: const EdgeInsets.all(20),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            _DirectionSelector(
-                              label: 'Main Entrance Facing',
-                              icon: Icons.door_front_door_outlined,
-                              selected: _mainDoorDir,
-                              onSelect: (val) =>
-                                  setState(() => _mainDoorDir = val),
-                            ),
-                            const SizedBox(height: 18),
-                            _DirectionSelector(
-                              label: 'Kitchen Quadrant',
-                              icon: Icons.soup_kitchen_outlined,
-                              selected: _kitchenDir,
-                              onSelect: (val) =>
-                                  setState(() => _kitchenDir = val),
-                            ),
-                            const SizedBox(height: 18),
-                            _DirectionSelector(
-                              label: 'Master Bedroom Location',
-                              icon: Icons.bed_outlined,
-                              selected: _masterBedDir,
-                              onSelect: (val) =>
-                                  setState(() => _masterBedDir = val),
-                            ),
-                            const SizedBox(height: 24),
-
-                            SizedBox(
-                              width: double.infinity,
-                              child: ElevatedButton(
-                                onPressed: _analyzeVastu,
-                                child: const Text(
-                                  'Calculate Spatial Harmony Score',
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 24),
-
-                            if (_analysisReady)
-                              Container(
-                                padding: const EdgeInsets.all(20),
-                                decoration: BoxDecoration(
-                                  color: AppTheme.cardBg,
-                                  borderRadius: BorderRadius.circular(20),
-                                  border: Border.all(
-                                    color: AppTheme.starGold.withValues(
-                                      alpha: 0.4,
-                                    ),
-                                  ),
-                                ),
-                                child: Column(
-                                  children: [
-                                    Text(
-                                      'Vastu Harmony Index',
-                                      style: GoogleFonts.outfit(
-                                        fontSize: 14,
-                                        color: AppTheme.textSecondary,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 6),
-                                    Text(
-                                      '$_vastuScore / 100',
-                                      style: GoogleFonts.outfit(
-                                        fontSize: 32,
-                                        fontWeight: FontWeight.w800,
-                                        color: AppTheme.starGold,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 10),
-                                    Text(
-                                      _vastuScore >= 75
-                                          ? 'Highly auspicious orientation fostering stability and vitality.'
-                                          : 'Moderate spatial alignment. Placement adjustments can enhance tranquility.',
-                                      textAlign: TextAlign.center,
-                                      style: GoogleFonts.outfit(
-                                        fontSize: 13,
-                                        color: AppTheme.textPrimary,
-                                        height: 1.5,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-
-                      // Reference
-                      ListView.builder(
-                        padding: const EdgeInsets.all(20),
-                        itemCount: dirs.length,
-                        itemBuilder: (context, i) {
-                          final d = dirs[i];
-                          return Container(
-                            margin: const EdgeInsets.only(bottom: 12),
-                            padding: const EdgeInsets.all(16),
-                            decoration: AppTheme.glassCard,
-                            child: Row(
-                              children: [
-                                Container(
-                                  width: 44,
-                                  height: 44,
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    color: AppTheme.royalPurple.withValues(
-                                      alpha: 0.25,
-                                    ),
-                                  ),
-                                  child: const Center(
-                                    child: Icon(
-                                      Icons.explore_outlined,
-                                      color: AppTheme.starGold,
-                                      size: 20,
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 14),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        d['dir'] as String,
-                                        style: GoogleFonts.outfit(
-                                          fontSize: 15,
-                                          fontWeight: FontWeight.w700,
-                                          color: AppTheme.textPrimary,
-                                        ),
-                                      ),
-                                      Text(
-                                        'Ruler: ${d['ruler']} · Element: ${d['element']}',
-                                        style: GoogleFonts.outfit(
-                                          fontSize: 12,
-                                          color: AppTheme.textSecondary,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 4),
-                                      Text(
-                                        'Ideal for: ${d['good']}',
-                                        style: GoogleFonts.outfit(
-                                          fontSize: 11,
-                                          color: AppTheme.textMuted,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          );
-                        },
-                      ),
+                      _buildAssessmentTab(dirs),
+                      _buildReferenceTab(dirs),
                     ],
                   ),
                 ),
@@ -290,76 +189,396 @@ class _VastuScreenState extends State<VastuScreen>
       ),
     );
   }
-}
 
-class _DirectionSelector extends StatelessWidget {
-  final String label;
-  final IconData icon;
-  final String? selected;
-  final ValueChanged<String> onSelect;
+  Widget _buildAssessmentTab(List<Map<String, dynamic>> dirs) {
+    final dirNames = dirs.map((d) => d['dir'] as String).toList();
 
-  const _DirectionSelector({
-    required this.label,
-    required this.icon,
-    required this.selected,
-    required this.onSelect,
-  });
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _buildDropdown(
+            label: 'Property Type',
+            value: _propertyType,
+            items: _propertyTypes,
+            onChanged: (v) => setState(() => _propertyType = v!),
+          ),
+          const SizedBox(height: 12),
+          _buildDropdown(
+            label: 'Room / Area Analysed',
+            value: _roomOrArea,
+            items: _rooms,
+            onChanged: (v) => setState(() => _roomOrArea = v!),
+          ),
+          const SizedBox(height: 12),
+          _buildDropdown(
+            label: 'Overall Property Orientation',
+            value: _orientation,
+            items: dirNames,
+            onChanged: (v) => setState(() => _orientation = v!),
+          ),
+          const SizedBox(height: 12),
+          _buildDropdown(
+            label: 'Main Entrance Direction',
+            value: _entranceDirection,
+            items: dirNames,
+            onChanged: (v) => setState(() => _entranceDirection = v!),
+          ),
+          const SizedBox(height: 12),
 
-  static const _directions = [
-    'North',
-    'NorthEast',
-    'East',
-    'SouthEast',
-    'South',
-    'SouthWest',
-    'West',
-    'NorthWest',
-  ];
+          TextField(
+            controller: _arrangementCtrl,
+            style: GoogleFonts.outfit(color: AppTheme.textPrimary, fontSize: 13),
+            decoration: InputDecoration(
+              labelText: 'Room Arrangement (Optional)',
+              labelStyle: GoogleFonts.outfit(color: AppTheme.textSecondary, fontSize: 12.5),
+              hintText: 'e.g. Kitchen in SE, Master bedroom in SW',
+              hintStyle: GoogleFonts.outfit(color: AppTheme.textMuted, fontSize: 12),
+              filled: true,
+              fillColor: AppTheme.cardBg,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: const BorderSide(color: AppTheme.divider),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
 
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Icon(icon, size: 16, color: AppTheme.starGold),
-            const SizedBox(width: 8),
+          TextField(
+            controller: _concernCtrl,
+            style: GoogleFonts.outfit(color: AppTheme.textPrimary, fontSize: 13),
+            decoration: InputDecoration(
+              labelText: 'Specific Concern (Optional)',
+              labelStyle: GoogleFonts.outfit(color: AppTheme.textSecondary, fontSize: 12.5),
+              hintText: 'e.g. Better sleep, natural light, study focus',
+              hintStyle: GoogleFonts.outfit(color: AppTheme.textMuted, fontSize: 12),
+              filled: true,
+              fillColor: AppTheme.cardBg,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: const BorderSide(color: AppTheme.divider),
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+
+          // Optional Floor Plan Upload
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: _pickFloorPlan,
+                  icon: const Icon(Icons.map_outlined, size: 18),
+                  label: Text(
+                    _floorPlanImage != null
+                        ? 'Floor Plan Selected'
+                        : 'Upload Floor Plan (Optional)',
+                    style: GoogleFonts.outfit(fontSize: 12.5),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppTheme.starGold,
+                    side: BorderSide(
+                      color: AppTheme.starGold.withValues(alpha: 0.4),
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                  ),
+                ),
+              ),
+              if (_floorPlanImage != null) ...[
+                const SizedBox(width: 8),
+                IconButton(
+                  onPressed: () => setState(() => _floorPlanImage = null),
+                  icon: const Icon(Icons.close_rounded, color: AppTheme.errorRed),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 18),
+
+          SizedBox(
+            width: double.infinity,
+            height: 52,
+            child: ElevatedButton(
+              onPressed: _isAnalyzing ? null : _analyzeVastu,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppTheme.starGold,
+                foregroundColor: AppTheme.deepSpace,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                ),
+              ),
+              child: _isAnalyzing
+                  ? const SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2.5,
+                        color: AppTheme.deepSpace,
+                      ),
+                    )
+                  : Text(
+                      'Generate Vastu Assessment',
+                      style: GoogleFonts.outfit(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+            ),
+          ),
+          const SizedBox(height: 20),
+
+          if (_errorMessage != null)
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: AppTheme.errorRed.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: AppTheme.errorRed),
+              ),
+              child: Text(
+                _errorMessage!,
+                style: GoogleFonts.outfit(
+                  fontSize: 12.5,
+                  color: AppTheme.textPrimary,
+                ),
+              ),
+            ),
+
+          if (_vastuResult != null) _buildResultCard(_vastuResult!),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildResultCard(Map<String, dynamic> res) {
+    final score = res['vastuScore'] ?? 70;
+    final trad = List<String>.from(res['traditionalRecommendations'] ?? []);
+    final sci = List<String>.from(res['scientificAndPracticalNotes'] ?? []);
+    final missing = List<String>.from(res['missingInformation'] ?? []);
+    final planObs = res['floorPlanObservation']?.toString() ?? '';
+
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: AppTheme.cardBg,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: AppTheme.starGold.withValues(alpha: 0.35)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'Alignment Score',
+                style: GoogleFonts.outfit(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  color: AppTheme.textPrimary,
+                ),
+              ),
+              Text(
+                '$score / 100',
+                style: GoogleFonts.outfit(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                  color: AppTheme.starGold,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Text(
+            (res['summary'] ?? '').toString(),
+            style: GoogleFonts.outfit(
+              fontSize: 13,
+              color: AppTheme.textSecondary,
+              height: 1.45,
+            ),
+          ),
+          if (planObs.isNotEmpty) ...[
+            const SizedBox(height: 12),
             Text(
-              label,
+              'Floor Plan Observation',
               style: GoogleFonts.outfit(
                 fontSize: 13,
-                fontWeight: FontWeight.w600,
-                color: AppTheme.textPrimary,
+                fontWeight: FontWeight.w700,
+                color: AppTheme.starGold,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              planObs,
+              style: GoogleFonts.outfit(
+                fontSize: 12.5,
+                color: AppTheme.textSecondary,
               ),
             ),
           ],
-        ),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: _directions.map((d) {
-            final isSel = selected == d;
-            return ChoiceChip(
-              label: Text(d),
-              selected: isSel,
-              selectedColor: AppTheme.royalPurple,
-              backgroundColor: AppTheme.cardBgLight,
-              labelStyle: GoogleFonts.outfit(
-                color: isSel ? Colors.white : AppTheme.textMuted,
-                fontSize: 12,
+          if (trad.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            Text(
+              'Traditional Vastu Recommendations',
+              style: GoogleFonts.outfit(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w700,
+                color: AppTheme.starGold,
               ),
-              side: BorderSide(
-                color: isSel ? AppTheme.starGold : Colors.transparent,
+            ),
+            const SizedBox(height: 6),
+            ...trad.map((t) => _bullet(t, Icons.auto_awesome_rounded)),
+          ],
+          if (sci.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            Text(
+              'Scientific & Practical Architectural Notes',
+              style: GoogleFonts.outfit(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w700,
+                color: AppTheme.celestialTeal,
               ),
-              onSelected: (val) {
-                if (val) onSelect(d);
-              },
-            );
-          }).toList(),
+            ),
+            const SizedBox(height: 6),
+            ...sci.map((s) => _bullet(s, Icons.light_mode_outlined)),
+          ],
+          if (missing.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            Text(
+              'Missing Details for Greater Accuracy',
+              style: GoogleFonts.outfit(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: AppTheme.roseGold,
+              ),
+            ),
+            const SizedBox(height: 6),
+            ...missing.map((m) => _bullet(m, Icons.info_outline_rounded)),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _bullet(String text, IconData icon) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 15, color: AppTheme.starGold),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              text,
+              style: GoogleFonts.outfit(
+                fontSize: 12.5,
+                color: AppTheme.textSecondary,
+                height: 1.4,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDropdown({
+    required String label,
+    required String value,
+    required List<String> items,
+    required ValueChanged<String?> onChanged,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+      decoration: BoxDecoration(
+        color: AppTheme.cardBg,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppTheme.divider),
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<String>(
+          value: value,
+          isExpanded: true,
+          dropdownColor: AppTheme.cardBg,
+          style: GoogleFonts.outfit(color: AppTheme.textPrimary, fontSize: 13.5),
+          hint: Text(label),
+          items: items
+              .map(
+                (i) => DropdownMenuItem<String>(
+                  value: i,
+                  child: Text('$label: $i'),
+                ),
+              )
+              .toList(),
+          onChanged: onChanged,
         ),
-      ],
+      ),
+    );
+  }
+
+  Widget _buildReferenceTab(List<Map<String, dynamic>> dirs) {
+    return ListView.builder(
+      padding: const EdgeInsets.all(20),
+      itemCount: dirs.length,
+      itemBuilder: (context, i) {
+        final d = dirs[i];
+        return Container(
+          margin: const EdgeInsets.only(bottom: 12),
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: AppTheme.cardBg,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: AppTheme.divider),
+          ),
+          child: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: AppTheme.starGold.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  d['dir'] as String,
+                  style: GoogleFonts.outfit(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: AppTheme.starGold,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${d['ruler']} · ${d['element']}',
+                      style: GoogleFonts.outfit(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                        color: AppTheme.textPrimary,
+                      ),
+                    ),
+                    Text(
+                      d['good'] as String,
+                      style: GoogleFonts.outfit(
+                        fontSize: 12,
+                        color: AppTheme.textMuted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }

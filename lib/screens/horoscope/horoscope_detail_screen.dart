@@ -19,23 +19,40 @@ class HoroscopeDetailScreen extends StatefulWidget {
 
 class _HoroscopeDetailScreenState extends State<HoroscopeDetailScreen> {
   String _selectedPeriod = 'Today';
-  Map<String, dynamic>? _geminiToday;
+  Map<String, dynamic>? _personalizedData;
+  bool _isLoading = true;
+  String? _errorMessage;
 
   @override
   void initState() {
     super.initState();
-    _fetchGeminiHoroscope();
+    _fetchPersonalizedHoroscope();
   }
 
-  void _fetchGeminiHoroscope() async {
+  Future<void> _fetchPersonalizedHoroscope() async {
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
     try {
-      final res = await AstrozenApiService.getGeminiDailyHoroscope(widget.sign);
+      final res = await AstrozenApiService.getPersonalizedHoroscope(
+        sign: widget.sign,
+        period: _selectedPeriod,
+      );
       if (mounted) {
         setState(() {
-          _geminiToday = res;
+          _personalizedData = res;
+          _isLoading = false;
         });
       }
-    } catch (_) {}
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _errorMessage = e.toString().replaceFirst('Exception: ', '');
+          _isLoading = false;
+        });
+      }
+    }
   }
 
   @override
@@ -170,7 +187,10 @@ class _HoroscopeDetailScreenState extends State<HoroscopeDetailScreen> {
                               color: isSel ? AppTheme.starGold : Colors.transparent,
                             ),
                             onSelected: (val) {
-                              if (val) setState(() => _selectedPeriod = p);
+                              if (val && _selectedPeriod != p) {
+                                setState(() => _selectedPeriod = p);
+                                _fetchPersonalizedHoroscope();
+                              }
                             },
                           ),
                         );
@@ -185,59 +205,82 @@ class _HoroscopeDetailScreenState extends State<HoroscopeDetailScreen> {
                     delegate: SliverChildListDelegate([
                       // ── Astrological Reading ─────────────────────
                       _SectionCard(
-                        title: '$_selectedPeriod\'s Celestial Reading',
+                        title: '$_selectedPeriod\'s Personalised Reading',
                         icon: Icons.auto_awesome_rounded,
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            if (_selectedPeriod == 'Today' && _geminiToday != null) ...[
-                              Container(
-                                margin: const EdgeInsets.only(bottom: 12),
-                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                decoration: BoxDecoration(
-                                  color: AppTheme.royalPurple.withValues(alpha: 0.3),
-                                  borderRadius: BorderRadius.circular(12),
-                                  border: Border.all(color: AppTheme.starGold.withValues(alpha: 0.3)),
+                            if (_isLoading)
+                              const Padding(
+                                padding: EdgeInsets.symmetric(vertical: 20),
+                                child: Center(
+                                  child: CircularProgressIndicator(
+                                    color: AppTheme.starGold,
+                                  ),
                                 ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    const Icon(Icons.bolt_rounded, size: 13, color: AppTheme.starGold),
-                                    const SizedBox(width: 4),
-                                    Text(
-                                      'Daily Gemini 2.5 Flash Forecast',
-                                      style: GoogleFonts.outfit(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w600,
-                                        color: AppTheme.starGold,
-                                      ),
+                              )
+                            else if (_errorMessage != null)
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    _errorMessage!,
+                                    style: GoogleFonts.outfit(
+                                      fontSize: 13.5,
+                                      color: AppTheme.errorRed,
                                     ),
-                                  ],
-                                ),
-                              ),
+                                  ),
+                                  const SizedBox(height: 10),
+                                  OutlinedButton(
+                                    onPressed: _fetchPersonalizedHoroscope,
+                                    child: const Text('Retry'),
+                                  ),
+                                ],
+                              )
+                            else if (_personalizedData != null) ...[
                               Text(
-                                _geminiToday!['overview'] ?? '',
+                                _personalizedData!['overview']?.toString() ?? '',
                                 style: GoogleFonts.outfit(fontSize: 14.5, color: AppTheme.textSecondary, height: 1.7),
                               ),
-                              if (_geminiToday!['careerFinance'] != null) ...[
+                              if (_personalizedData!['careerFinance'] != null) ...[
                                 const SizedBox(height: 12),
                                 Text(
-                                  '💼 Career & Wealth: ${_geminiToday!['careerFinance']}',
+                                  'Career & Finance: ${_personalizedData!['careerFinance']}',
                                   style: GoogleFonts.outfit(fontSize: 13.5, color: AppTheme.textSecondary, height: 1.6),
                                 ),
                               ],
-                              if (_geminiToday!['loveRelationship'] != null) ...[
+                              if (_personalizedData!['loveRelationship'] != null) ...[
                                 const SizedBox(height: 8),
                                 Text(
-                                  '❤️ Love & Relationships: ${_geminiToday!['loveRelationship']}',
+                                  'Relationships: ${_personalizedData!['loveRelationship']}',
                                   style: GoogleFonts.outfit(fontSize: 13.5, color: AppTheme.textSecondary, height: 1.6),
                                 ),
                               ],
-                            ] else ...[
-                              Text(
-                                horoData['reading'] as String? ?? horoData['today'] as String,
-                                style: GoogleFonts.outfit(fontSize: 14.5, color: AppTheme.textSecondary, height: 1.7),
-                              ),
+                              if (_personalizedData!['healthWellness'] != null) ...[
+                                const SizedBox(height: 8),
+                                Text(
+                                  'Health & Wellbeing: ${_personalizedData!['healthWellness']}',
+                                  style: GoogleFonts.outfit(fontSize: 13.5, color: AppTheme.textSecondary, height: 1.6),
+                                ),
+                              ],
+                              if (_personalizedData!['personalGrowth'] != null) ...[
+                                const SizedBox(height: 8),
+                                Text(
+                                  'Personal Growth: ${_personalizedData!['personalGrowth']}',
+                                  style: GoogleFonts.outfit(fontSize: 13.5, color: AppTheme.textSecondary, height: 1.6),
+                                ),
+                              ],
+                              if (_personalizedData!['disclaimer'] != null) ...[
+                                const SizedBox(height: 12),
+                                Text(
+                                  _personalizedData!['disclaimer'].toString(),
+                                  style: GoogleFonts.outfit(
+                                    fontSize: 11,
+                                    color: AppTheme.textMuted,
+                                    fontStyle: FontStyle.italic,
+                                  ),
+                                ),
+                              ],
                             ],
                           ],
                         ),
@@ -273,29 +316,29 @@ class _HoroscopeDetailScreenState extends State<HoroscopeDetailScreen> {
                           children: [
                             _AffinityTile(
                               label: 'Lucky Number',
-                              value: (_selectedPeriod == 'Today' && _geminiToday?['luckyNumber'] != null)
-                                  ? _geminiToday!['luckyNumber'].toString()
+                              value: (_personalizedData?['luckyNumber'] != null)
+                                  ? _personalizedData!['luckyNumber'].toString()
                                   : horoData['lucky_number'] as String,
                               icon: Icons.tag_rounded,
                             ),
                             _AffinityTile(
                               label: 'Lucky Shade',
-                              value: (_selectedPeriod == 'Today' && _geminiToday?['luckyColor'] != null)
-                                  ? _geminiToday!['luckyColor'].toString()
+                              value: (_personalizedData?['luckyColor'] != null)
+                                  ? _personalizedData!['luckyColor'].toString()
                                   : horoData['lucky_color'] as String,
                               icon: Icons.palette_outlined,
                             ),
                             _AffinityTile(
                               label: 'Auspicious Timing',
-                              value: (_selectedPeriod == 'Today' && _geminiToday?['luckyTime'] != null)
-                                  ? _geminiToday!['luckyTime'].toString()
+                              value: (_personalizedData?['luckyTime'] != null)
+                                  ? _personalizedData!['luckyTime'].toString()
                                   : (horoData['lucky_direction'] as String),
                               icon: Icons.compass_calibration_outlined,
                             ),
                             _AffinityTile(
                               label: 'Harmonic Gemstone',
-                              value: (_selectedPeriod == 'Today' && _geminiToday?['luckyGemstone'] != null)
-                                  ? _geminiToday!['luckyGemstone'].toString()
+                              value: (_personalizedData?['luckyGemstone'] != null)
+                                  ? _personalizedData!['luckyGemstone'].toString()
                                   : horoData['lucky_gemstone'] as String,
                               icon: Icons.diamond_outlined,
                             ),

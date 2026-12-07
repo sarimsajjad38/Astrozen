@@ -34,28 +34,14 @@ export class ConsultationSocketHub {
             const userId = authenticatedUserId;
             currentSessionId = consultationId;
 
-            // Check user balance in Supabase
-            let userMinutes = 5;
             let dbRecordId: string | undefined;
 
             if (userId) {
-              const user = await this.prisma.user.findUnique({ where: { id: userId } });
+              const user = await this.prisma.user.findUnique({
+                where: { id: userId },
+                include: { entitlement: true },
+              });
               if (user) {
-                userMinutes = user.walletMinutes;
-                if (userMinutes <= 0) {
-                  socket.send(
-                    JSON.stringify({
-                      event: 'insufficient_balance',
-                      data: {
-                        message: 'Aapka consultation balance samapt ho chuka hai. Kripya wallet recharge karein.',
-                        walletMinutes: 0,
-                      },
-                    })
-                  );
-                  return;
-                }
-
-                // Create consultation row in Supabase
                 const record = await this.prisma.consultation.create({
                   data: {
                     userId: user.id,
@@ -83,63 +69,22 @@ export class ConsultationSocketHub {
               timer: null,
             };
 
-            // Set up 60-second billing cycle ticker
             session.timer = setInterval(async () => {
               session.durationSeconds += 60;
               const elapsedMins = Math.floor(session.durationSeconds / 60);
 
-              let remainingMinutes = 0;
-
-              // Deduct 1 minute in Supabase
-              if (session.userId) {
-                try {
-                  const u = await this.prisma.user.findUnique({ where: { id: session.userId } });
-                  if (u) {
-                    const updatedMins = Math.max(0, u.walletMinutes - 1);
-                    remainingMinutes = updatedMins;
-
-                    await this.prisma.user.update({
-                      where: { id: session.userId },
-                      data: { walletMinutes: updatedMins },
-                    });
-
-                    await this.prisma.walletLedger.create({
-                      data: {
-                        userId: session.userId,
-                        deltaMinutes: -1,
-                        balanceAfter: updatedMins,
-                        actionType: 'CONSULTATION_DEBIT',
-                        referenceId: session.dbRecordId,
-                        description: `Consultation with ${session.expertName} (-1 min)`,
-                      },
-                    });
-
-                    if (updatedMins <= 0) {
-                      socket.send(
-                        JSON.stringify({
-                          event: 'balance_exhausted',
-                          data: {
-                            message: 'Aapka balance samapt ho gaya hai. Session samapt kiya ja raha hai.',
-                          },
-                        })
-                      );
-                      this.endSession(consultationId);
-                      return;
-                    }
-                  }
-                } catch (e) {
-                  console.error('Error ticking minute in Supabase:', e);
-                }
+              if (session.dbRecordId) {
+                await this.prisma.consultation.update({
+                  where: { id: session.dbRecordId },
+                  data: { durationSeconds: session.durationSeconds },
+                }).catch(() => {});
               }
 
               socket.send(
                 JSON.stringify({
-                  event: 'billing_minute_tick',
+                  event: 'billing_tick',
                   data: {
-                    consultationId,
                     elapsedMinutes: elapsedMins,
-                    remainingMinutes,
-                    costPerMinute: 20,
                   },
                 })
               );
@@ -149,12 +94,10 @@ export class ConsultationSocketHub {
 
             socket.send(
               JSON.stringify({
-                event: 'joined_consultation',
+                event: 'consultation_joined',
                 data: {
                   consultationId,
-                  status: 'connected',
-                  walletMinutes: userMinutes,
-                  welcomeMessage: `Namaste! Aapka consultation ${session.expertName} ke sath shuru ho chuka hai.`,
+                  expertName: session.expertName,
                 },
               })
             );
@@ -162,64 +105,63 @@ export class ConsultationSocketHub {
           }
 
           case 'send_message': {
-            const { consultationId, text } = payload.data;
+            const { consultationId, text, sender } = payload.data;
+            const session = this.sessions.get(consultationId);
+            if (!session) return;
+
             socket.send(
               JSON.stringify({
-                event: 'message_received',
-                data: {
-                  consultationId,
-                  sender: 'expert',
-                  text: `Pranam! Main aapka sandesh samajh gaya: "${text}". Graha sthiti ke anusar aapke liye auspicious upaay nirdharit kiye ja rahe hain.`,
-                  timestamp: new Date().toISOString(),
-                },
+                event: 'message_ack',
+                data: { text, sender, timestamp: new Date().toISOString() },
               })
             );
             break;
           }
 
-          case 'leave_consultation': {
-            if (currentSessionId) {
-              this.endSession(currentSessionId);
-            }
+          case 'end_consultation': {
+            const { consultationId } = payload.data;
+            await this.endSession(consultationId);
             break;
           }
         }
       } catch (err) {
-        console.error('WebSocket message parsing error:', err);
+        console.error('WebSocket message error:', err);
       }
     });
 
-    socket.on('close', () => {
+    socket.on('close', async () => {
       if (currentSessionId) {
-        this.endSession(currentSessionId);
+        await this.endSession(currentSessionId);
       }
     });
   }
 
   private static async endSession(consultationId: string) {
     const session = this.sessions.get(consultationId);
-    if (session) {
-      if (session.timer) clearInterval(session.timer);
+    if (!session) return;
 
-      // Finalize consultation in Supabase
-      if (session.dbRecordId) {
-        try {
-          const totalMins = Math.ceil(session.durationSeconds / 60);
-          await this.prisma.consultation.update({
-            where: { id: session.dbRecordId },
-            data: {
-              status: 'completed',
-              durationSeconds: session.durationSeconds,
-              totalCost: totalMins * 20.0,
-              endedAt: new Date(),
-            },
-          });
-        } catch (e) {
-          console.error('Error closing consultation in Supabase:', e);
-        }
-      }
-
-      this.sessions.delete(consultationId);
+    if (session.timer) {
+      clearInterval(session.timer);
+      session.timer = null;
     }
+
+    if (session.dbRecordId) {
+      try {
+        const mins = Math.ceil(session.durationSeconds / 60);
+        await this.prisma.consultation.update({
+          where: { id: session.dbRecordId },
+          data: {
+            status: 'completed',
+            durationSeconds: session.durationSeconds,
+            totalCost: mins * 20.0,
+            endedAt: new Date(),
+          },
+        });
+      } catch (e) {
+        console.error('Error closing consultation record in Supabase:', e);
+      }
+    }
+
+    this.sessions.delete(consultationId);
   }
 }

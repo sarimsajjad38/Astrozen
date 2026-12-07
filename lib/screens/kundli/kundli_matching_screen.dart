@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
+import '../../core/constants/entitlements.dart';
 import '../../core/theme/app_theme.dart';
 import '../../providers/kundli_provider.dart';
+import '../../providers/subscription_provider.dart';
 import '../../widgets/common/star_background.dart';
 
 class KundliMatchingScreen extends StatefulWidget {
@@ -31,6 +33,23 @@ class _KundliMatchingScreenState extends State<KundliMatchingScreen> {
   }
 
   void _calculateMatch() async {
+    final sub = context.read<SubscriptionProvider>();
+    if (!sub.canAccess(AstroZenFeature.compatibilityAnalysis)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text(
+            'Full Kundli Compatibility requires Platinum/Diamond or the Marriage Compatibility Report.',
+          ),
+          action: SnackBarAction(
+            label: 'Unlock',
+            textColor: AppTheme.starGold,
+            onPressed: () => context.push('/subscribe'),
+          ),
+        ),
+      );
+      return;
+    }
+
     final provider = context.read<KundliProvider>();
     final result = await provider.calculateMatching(
       boyName: _boyNameCtrl.text,

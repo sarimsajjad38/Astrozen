@@ -15,11 +15,20 @@ void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   // Initialize Supabase before providers when environment keys are configured
+  debugPrint(
+    '[Supabase] Config check: isConfigured=${SupabaseConfig.isConfigured}, '
+    'googleOAuthConfigured=${SupabaseConfig.isGoogleOAuthConfigured}',
+  );
   if (SupabaseConfig.isConfigured) {
-    await Supabase.initialize(
-      url: SupabaseConfig.supabaseUrl,
-      anonKey: SupabaseConfig.supabaseAnonKey,
-    );
+    try {
+      await Supabase.initialize(
+        url: SupabaseConfig.supabaseUrl,
+        anonKey: SupabaseConfig.supabaseAnonKey,
+      );
+      debugPrint('[Supabase] Initialized successfully.');
+    } catch (e) {
+      debugPrint('[Supabase] Initialization error: $e');
+    }
   }
 
   // Initialize native Push Notifications in background

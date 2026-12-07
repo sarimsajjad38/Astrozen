@@ -7,6 +7,15 @@ import '../core/config/supabase_config.dart';
 import 'ai_astrology_service.dart';
 import 'vedic_astronomy_engine.dart';
 
+class PremiumRequiredException implements Exception {
+  final String message;
+  const PremiumRequiredException([
+    this.message = 'Active Gold, Platinum, or Diamond subscription required.',
+  ]);
+  @override
+  String toString() => message;
+}
+
 class AstrozenApiService {
   // In-memory response caches to make tab switching & calculations instantaneous
   static final Map<String, Map<String, dynamic>> _kundliCache = {};
@@ -239,7 +248,15 @@ class AstrozenApiService {
     return matchData;
   }
 
-  /// Royal Palm Reading via server Gemini Gateway with local fallback.
+  /// Clears all user-specific in-memory caches on logout or account switch.
+  static void clearUserCaches() {
+    _kundliCache.clear();
+    _matchingCache.clear();
+    _geminiHoroscopeCache.clear();
+  }
+
+  /// Royal Palm Reading via authenticated backend Gemini Vision Gateway.
+  /// Never returns a fabricated fallback report.
   static Future<RoyalAstrologyReading> generatePalmReading({
     required String name,
     required String dob,
@@ -248,94 +265,266 @@ class AstrozenApiService {
     File? palmImage,
     String handSide = 'Right Hand',
   }) async {
-    try {
-      final baseUrl = await getBaseUrl();
-      final uri = Uri.parse('$baseUrl/api/v1/ai/palm-reading');
-
-      String? base64Img;
-      if (palmImage != null && await palmImage.exists()) {
-        final bytes = await palmImage.readAsBytes();
-        base64Img = base64Encode(bytes);
-      }
-
-      final response = await _sendWithAuthRetry(
-        (token) => http
-            .post(
-              uri,
-              headers: {
-                'Content-Type': 'application/json',
-                'Authorization': 'Bearer $token',
-              },
-              body: jsonEncode({
-                'name': name,
-                'dob': dob,
-                'time': time,
-                'place': place,
-                'handSide': handSide,
-                'imageBase64': base64Img,
-              }),
-            )
-            .timeout(const Duration(seconds: 25)),
-      );
-
-      if (response != null && response.statusCode == 200) {
-        final decoded = jsonDecode(response.body);
-        if (decoded['success'] == true && decoded['data'] != null) {
-          return RoyalAstrologyReading.fromMap(decoded['data']);
-        }
-      }
-    } catch (_) {
-      // Fallback to local biometric + AI astrology service
+    if (palmImage == null || !await palmImage.exists()) {
+      throw Exception('Please capture or select a clear photo of your palm.');
     }
 
-    return AiAstrologyService.generateRoyalReading(
-      name: name,
-      dob: dob,
-      time: time,
-      place: place,
-      palmImage: palmImage,
-      handSide: handSide,
+    final baseUrl = await getBaseUrl();
+    final uri = Uri.parse('$baseUrl/api/v1/ai/palm-reading');
+    final bytes = await palmImage.readAsBytes();
+    final base64Img = base64Encode(bytes);
+
+    final response = await _sendWithAuthRetry(
+      (token) => http
+          .post(
+            uri,
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $token',
+            },
+            body: jsonEncode({
+              'name': name,
+              'dob': dob,
+              'time': time,
+              'place': place,
+              'handSide': handSide,
+              'imageBase64': base64Img,
+            }),
+          )
+          .timeout(const Duration(seconds: 40)),
+    );
+
+    if (response == null) {
+      throw Exception('Please sign in with Google to run palm analysis.');
+    }
+
+    final decoded = jsonDecode(response.body);
+    if (response.statusCode == 200 &&
+        decoded['success'] == true &&
+        decoded['data'] != null) {
+      return RoyalAstrologyReading.fromMap(decoded['data']);
+    }
+
+    throw Exception(
+      decoded['error']?.toString() ??
+          'Palm image analysis failed (HTTP ${response.statusCode}). Please retry with a clearer photo.',
     );
   }
 
-  /// Astrologer consultation chat with Gemini streaming/instant response.
+  /// Context-aware AI Astrologer chat via authenticated backend.
+  /// Never returns canned fallback replies.
   static Future<String> chatWithAstrologer({
+    String expertId = 'ai-vedic',
     required String expertName,
     required String expertSpec,
     required String message,
   }) async {
+    final baseUrl = await getBaseUrl();
+    final uri = Uri.parse('$baseUrl/api/v1/ai/astrologer-chat');
+    final response = await _sendWithAuthRetry(
+      (token) => http
+          .post(
+            uri,
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $token',
+            },
+            body: jsonEncode({
+              'expertId': expertId,
+              'expertName': expertName,
+              'expertSpec': expertSpec,
+              'message': message,
+            }),
+          )
+          .timeout(const Duration(seconds: 25)),
+    );
+
+    if (response == null) {
+      throw Exception('Please sign in with Google to chat with AI Astrologer.');
+    }
+
+    final decoded = jsonDecode(response.body);
+    if (response.statusCode == 200 && decoded['reply'] != null) {
+      return decoded['reply'] as String;
+    }
+
+    throw Exception(
+      decoded['error']?.toString() ??
+          'AI Astrologer is temporarily unavailable. Please retry.',
+    );
+  }
+
+  /// Personalised Daily / Weekly / Monthly Horoscope via backend Gemini AI.
+  static Future<Map<String, dynamic>> getPersonalizedHoroscope({
+    required String sign,
+    required String period,
+    List<String>? interests,
+  }) async {
+    final baseUrl = await getBaseUrl();
+    final uri = Uri.parse('$baseUrl/api/v1/horoscope/personalized');
+    final response = await _sendWithAuthRetry(
+      (token) => http
+          .post(
+            uri,
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $token',
+            },
+            body: jsonEncode({
+              'sign': sign,
+              'period': period,
+              if (interests != null) 'interests': interests,
+            }),
+          )
+          .timeout(const Duration(seconds: 25)),
+    );
+
+    if (response == null) {
+      throw Exception('Please sign in to view your personalised horoscope.');
+    }
+    final decoded = jsonDecode(response.body);
+    if (response.statusCode == 200 && decoded['data'] != null) {
+      return Map<String, dynamic>.from(decoded['data']);
+    }
+    throw Exception(
+      decoded['error']?.toString() ?? 'Unable to generate personalised horoscope.',
+    );
+  }
+
+  /// Input-dependent Vastu Shastra analysis via backend Gemini AI.
+  static Future<Map<String, dynamic>> analyzeVastu({
+    required String propertyType,
+    required String roomOrArea,
+    required String orientation,
+    required String entranceDirection,
+    String? roomArrangement,
+    String? concern,
+    File? floorPlanImage,
+  }) async {
+    String? floorPlanBase64;
+    if (floorPlanImage != null && await floorPlanImage.exists()) {
+      floorPlanBase64 = base64Encode(await floorPlanImage.readAsBytes());
+    }
+
+    final baseUrl = await getBaseUrl();
+    final uri = Uri.parse('$baseUrl/api/v1/ai/vastu');
+    final response = await _sendWithAuthRetry(
+      (token) => http
+          .post(
+            uri,
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $token',
+            },
+            body: jsonEncode({
+              'propertyType': propertyType,
+              'roomOrArea': roomOrArea,
+              'orientation': orientation,
+              'entranceDirection': entranceDirection,
+              if (roomArrangement != null && roomArrangement.trim().isNotEmpty)
+                'roomArrangement': roomArrangement.trim(),
+              if (concern != null && concern.trim().isNotEmpty)
+                'concern': concern.trim(),
+              if (floorPlanBase64 != null) 'floorPlanBase64': floorPlanBase64,
+            }),
+          )
+          .timeout(const Duration(seconds: 30)),
+    );
+
+    if (response == null) {
+      throw Exception('Please sign in to run Vastu analysis.');
+    }
+    final decoded = jsonDecode(response.body);
+    if (response.statusCode == 200 && decoded['data'] != null) {
+      return Map<String, dynamic>.from(decoded['data']);
+    }
+    throw Exception(
+      decoded['error']?.toString() ?? 'Vastu analysis failed. Please retry.',
+    );
+  }
+
+  /// Loads database-verified Pandits (requires active Gold/Platinum/Diamond).
+  static Future<List<Map<String, dynamic>>> getVerifiedPandits() async {
+    final baseUrl = await getBaseUrl();
+    final uri = Uri.parse('$baseUrl/api/v1/pandits');
+    final response = await _sendWithAuthRetry(
+      (token) => http
+          .get(
+            uri,
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $token',
+            },
+          )
+          .timeout(const Duration(seconds: 10)),
+    );
+
+    if (response == null) {
+      throw const PremiumRequiredException();
+    }
+    if (response.statusCode == 403) {
+      throw const PremiumRequiredException();
+    }
+    final decoded = jsonDecode(response.body);
+    if (response.statusCode == 200 && decoded['data'] is List) {
+      return List<Map<String, dynamic>>.from(decoded['data']);
+    }
+    throw Exception(decoded['error']?.toString() ?? 'Failed to load Pandits.');
+  }
+
+  /// Loads user-isolated result history for a given feature type.
+  static Future<List<Map<String, dynamic>>> getFeatureHistory(
+    String featureType,
+  ) async {
     try {
       final baseUrl = await getBaseUrl();
-      final uri = Uri.parse('$baseUrl/api/v1/ai/astrologer-chat');
+      final uri = Uri.parse('$baseUrl/api/v1/history/$featureType');
       final response = await _sendWithAuthRetry(
         (token) => http
-            .post(
+            .get(
               uri,
               headers: {
                 'Content-Type': 'application/json',
                 'Authorization': 'Bearer $token',
               },
-              body: jsonEncode({
-                'expertName': expertName,
-                'expertSpec': expertSpec,
-                'message': message,
-              }),
             )
-            .timeout(const Duration(seconds: 5)),
+            .timeout(const Duration(seconds: 8)),
       );
-
       if (response != null && response.statusCode == 200) {
         final decoded = jsonDecode(response.body);
-        if (decoded['reply'] != null) {
-          return decoded['reply'] as String;
+        if (decoded['data'] is List) {
+          return List<Map<String, dynamic>>.from(decoded['data']);
         }
       }
     } catch (_) {}
-
-    return 'Pranam! Aapki Kundli me Brihaspati aur Shukra ka shubh sanyog hai. Aapka aane wala samay atyant sakaratmak badlav lekar aayega.';
+    return [];
   }
 
-  /// Verifies Google Play In-App Purchase token and records it on the Supabase ledger.
+  /// Fetches server-verified subscription & report entitlements.
+  static Future<Map<String, dynamic>?> getEntitlements() async {
+    try {
+      final baseUrl = await getBaseUrl();
+      final uri = Uri.parse('$baseUrl/api/v1/entitlements/me');
+      final response = await _sendWithAuthRetry(
+        (token) => http
+            .get(
+              uri,
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': 'Bearer $token',
+              },
+            )
+            .timeout(const Duration(seconds: 6)),
+      );
+
+      if (response != null && response.statusCode == 200) {
+        return Map<String, dynamic>.from(jsonDecode(response.body));
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  /// Verifies Google Play In-App Purchase token on backend.
   static Future<Map<String, dynamic>> verifyPurchase({
     required String productId,
     required String purchaseToken,

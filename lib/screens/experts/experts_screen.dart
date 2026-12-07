@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:provider/provider.dart';
 import '../../core/theme/app_theme.dart';
+import '../../providers/subscription_provider.dart';
+import '../../services/astrozen_api_service.dart';
 import '../../widgets/common/star_background.dart';
 
 class ExpertsScreen extends StatefulWidget {
@@ -13,90 +16,63 @@ class ExpertsScreen extends StatefulWidget {
 }
 
 class _ExpertsScreenState extends State<ExpertsScreen> {
-  String _selectedFilter = 'All';
-  final List<String> _filters = ['All', 'Online', 'Vedic', 'Tarot', 'Numerology', 'Vastu', 'Palm'];
+  bool _isLoading = false;
+  bool _backendLocked = false;
+  String? _errorMessage;
+  List<Map<String, dynamic>> _verifiedPandits = [];
 
-  final List<Map<String, dynamic>> _experts = const [
-    {
-      'id': '1',
-      'name': 'Pt. Rajesh Sharma',
-      'icon': Icons.psychology_outlined,
-      'spec': 'Vedic Astrology',
-      'rating': 4.9,
-      'reviews': 2847,
-      'price': 15,
-      'exp': '15 yrs',
-      'online': true,
-      'languages': ['Hindi', 'English'],
-      'bio': 'Specialist in Vedic Jyotish, Kundli verification, and planetary remedies. Over 15 years guiding personal and professional transitions.',
-      'consultations': '12,000+',
-    },
-    {
-      'id': '2',
-      'name': 'Meera Devi Joshi',
-      'icon': Icons.auto_stories_outlined,
-      'spec': 'Tarot & Numerology',
-      'rating': 4.8,
-      'reviews': 1923,
-      'price': 10,
-      'exp': '10 yrs',
-      'online': true,
-      'languages': ['Hindi', 'Gujarati'],
-      'bio': 'Empathetic counselor focusing on Tarot spreads and Pythagorean numerology to identify auspicious lifepath cycles.',
-      'consultations': '8,500+',
-    },
-    {
-      'id': '3',
-      'name': 'Acharya Suresh Kumar',
-      'icon': Icons.pan_tool_alt_outlined,
-      'spec': 'Palm Reading & KP',
-      'rating': 4.7,
-      'reviews': 3102,
-      'price': 20,
-      'exp': '20 yrs',
-      'online': false,
-      'languages': ['Hindi', 'Telugu'],
-      'bio': 'Master palmist and Krishnamurti Padhdhati (KP) astrologer specializing in acute event timing.',
-      'consultations': '15,000+',
-    },
-    {
-      'id': '4',
-      'name': 'Dr. Priya Nair',
-      'icon': Icons.villa_outlined,
-      'spec': 'Vastu Shastra',
-      'rating': 4.9,
-      'reviews': 1456,
-      'price': 25,
-      'exp': '12 yrs',
-      'online': true,
-      'languages': ['English', 'Malayalam'],
-      'bio': 'Certified architectural Vastu consultant harmonizing commercial and residential energy orientations.',
-      'consultations': '5,000+',
-    },
-    {
-      'id': '5',
-      'name': 'Pt. Arvind Tiwari',
-      'icon': Icons.self_improvement_outlined,
-      'spec': 'Lal Kitab & Nadi',
-      'rating': 4.6,
-      'reviews': 892,
-      'price': 12,
-      'exp': '8 yrs',
-      'online': true,
-      'languages': ['Hindi', 'Punjabi'],
-      'bio': 'Lal Kitab practitioner specializing in straightforward domestic remedies and ancestral karma balance.',
-      'consultations': '3,200+',
-    },
-  ];
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _loadVerifiedPandits();
+    });
+  }
 
-  List<Map<String, dynamic>> get _filteredExperts {
-    if (_selectedFilter == 'All') return _experts;
-    if (_selectedFilter == 'Online') return _experts.where((e) => e['online'] as bool).toList();
-    return _experts.where((e) => (e['spec'] as String).contains(_selectedFilter)).toList();
+  Future<void> _loadVerifiedPandits() async {
+    final sub = context.read<SubscriptionProvider>();
+    if (!sub.isSubscribed) {
+      setState(() {
+        _backendLocked = true;
+        _verifiedPandits = [];
+      });
+      return;
+    }
+
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+      _backendLocked = false;
+    });
+
+    try {
+      final list = await AstrozenApiService.getVerifiedPandits();
+      if (!mounted) return;
+      setState(() {
+        _verifiedPandits = list;
+        _isLoading = false;
+      });
+    } on PremiumRequiredException {
+      if (!mounted) return;
+      setState(() {
+        _backendLocked = true;
+        _verifiedPandits = [];
+        _isLoading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _errorMessage = e.toString().replaceFirst('Exception: ', '');
+        _isLoading = false;
+      });
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    final sub = context.watch<SubscriptionProvider>();
+    final isLocked = !sub.isSubscribed || _backendLocked;
+
     return Scaffold(
       backgroundColor: Colors.transparent,
       body: Stack(
@@ -126,240 +102,374 @@ class _ExpertsScreenState extends State<ExpertsScreen> {
                               color: AppTheme.cardBgLight,
                               borderRadius: BorderRadius.circular(12),
                             ),
-                            child: const Icon(Icons.arrow_back_ios_new, size: 16, color: AppTheme.textPrimary),
+                            child: const Icon(
+                              Icons.arrow_back_ios_new,
+                              size: 16,
+                              color: AppTheme.textPrimary,
+                            ),
                           ),
                         ),
-                        const SizedBox(width: 14),
+                        const SizedBox(width: 12),
                       ],
-                      const Icon(Icons.support_agent_rounded, color: AppTheme.starGold, size: 22),
-                      const SizedBox(width: 10),
-                      Text(
-                        'Verified Astrologers',
-                        style: GoogleFonts.outfit(
-                          fontSize: 20,
-                          fontWeight: FontWeight.w700,
-                          color: AppTheme.textPrimary,
+                      Expanded(
+                        child: Text(
+                          'Verified Pandits',
+                          style: GoogleFonts.outfit(
+                            fontSize: 22,
+                            fontWeight: FontWeight.w700,
+                            color: AppTheme.textPrimary,
+                          ),
+                        ),
+                      ),
+                      TextButton.icon(
+                        onPressed: () => context.push('/experts/chat/ai-vedic'),
+                        icon: const Icon(
+                          Icons.auto_awesome_rounded,
+                          color: AppTheme.starGold,
+                          size: 16,
+                        ),
+                        label: Text(
+                          'AI Guide',
+                          style: GoogleFonts.outfit(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: AppTheme.starGold,
+                          ),
                         ),
                       ),
                     ],
                   ),
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 12),
 
-                // Filters
-                SizedBox(
-                  height: 38,
-                  child: ListView.separated(
-                    padding: const EdgeInsets.symmetric(horizontal: 20),
-                    scrollDirection: Axis.horizontal,
-                    itemCount: _filters.length,
-                    separatorBuilder: (context, index) => const SizedBox(width: 8),
-                    itemBuilder: (context, i) {
-                      final f = _filters[i];
-                      final isSel = _selectedFilter == f;
-                      return GestureDetector(
-                        onTap: () => setState(() => _selectedFilter = f),
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 200),
-                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                          decoration: BoxDecoration(
-                            color: isSel ? AppTheme.royalPurple : AppTheme.cardBg,
-                            borderRadius: BorderRadius.circular(20),
-                            border: Border.all(
-                              color: isSel ? AppTheme.starGold : AppTheme.divider,
-                            ),
-                          ),
-                          child: Text(
-                            f,
-                            style: GoogleFonts.outfit(
-                              fontSize: 12,
-                              fontWeight: isSel ? FontWeight.w700 : FontWeight.w400,
-                              color: isSel ? Colors.white : AppTheme.textSecondary,
-                            ),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-                const SizedBox(height: 14),
-
-                // List
                 Expanded(
-                  child: ListView.builder(
-                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
-                    itemCount: _filteredExperts.length,
-                    itemBuilder: (context, i) {
-                      final e = _filteredExperts[i];
-                      return GestureDetector(
-                        onTap: () => context.push('/experts/${e['id']}'),
-                        child: Container(
-                          margin: const EdgeInsets.only(bottom: 14),
-                          padding: const EdgeInsets.all(16),
-                          decoration: AppTheme.glassCard,
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Stack(
-                                children: [
-                                  Container(
-                                    width: 54,
-                                    height: 54,
-                                    decoration: BoxDecoration(
-                                      shape: BoxShape.circle,
-                                      color: AppTheme.royalPurple.withValues(alpha: 0.2),
-                                      border: Border.all(color: AppTheme.royalPurple.withValues(alpha: 0.4)),
-                                    ),
-                                    child: Center(
-                                      child: Icon(
-                                        e['icon'] as IconData,
-                                        size: 26,
-                                        color: AppTheme.starGold,
-                                      ),
-                                    ),
-                                  ),
-                                  if (e['online'] as bool)
-                                    Positioned(
-                                      bottom: 0,
-                                      right: 0,
-                                      child: Container(
-                                        width: 14,
-                                        height: 14,
-                                        decoration: const BoxDecoration(
-                                          color: AppTheme.successGreen,
-                                          shape: BoxShape.circle,
-                                          border: Border.fromBorderSide(
-                                            BorderSide(color: AppTheme.cardBg, width: 2),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                ],
+                  child: isLocked
+                      ? _buildPremiumLockScreen(context)
+                      : _isLoading
+                          ? const Center(
+                              child: CircularProgressIndicator(
+                                color: AppTheme.starGold,
                               ),
-                              const SizedBox(width: 14),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Row(
-                                      children: [
-                                        Flexible(
-                                          child: Text(
-                                            e['name'] as String,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: GoogleFonts.outfit(
-                                              fontSize: 15,
-                                              fontWeight: FontWeight.w700,
-                                              color: AppTheme.textPrimary,
-                                            ),
-                                          ),
-                                        ),
-                                        const SizedBox(width: 4),
-                                        const Icon(
-                                          Icons.verified,
-                                          color: AppTheme.celestialTeal,
-                                          size: 14,
-                                        ),
-                                      ],
-                                    ),
-                                    Text(
-                                      e['spec'] as String,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: GoogleFonts.outfit(
-                                        fontSize: 12,
-                                        color: AppTheme.starGold,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 3),
-                                    Text(
-                                      (e['languages'] as List).join(', '),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: GoogleFonts.outfit(
-                                        fontSize: 11,
-                                        color: AppTheme.textMuted,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 6),
-                                    Row(
-                                      children: [
-                                        const Icon(
-                                          Icons.star_rounded,
-                                          color: AppTheme.starGold,
-                                          size: 14,
-                                        ),
-                                        const SizedBox(width: 3),
-                                        Text(
-                                          '${e['rating']}',
-                                          style: GoogleFonts.outfit(
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.w600,
-                                            color: AppTheme.textPrimary,
-                                          ),
-                                        ),
-                                        const SizedBox(width: 8),
-                                        Text(
-                                          '(${e['reviews']})',
-                                          style: GoogleFonts.outfit(
-                                            fontSize: 11,
-                                            color: AppTheme.textMuted,
-                                          ),
-                                        ),
-                                        const SizedBox(width: 8),
-                                        Text(
-                                          '• ${e['exp']}',
-                                          style: GoogleFonts.outfit(
-                                            fontSize: 11,
-                                            color: AppTheme.textMuted,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(width: 10),
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.end,
-                                children: [
-                                  Text(
-                                    '₹${e['price']}/min',
-                                    style: GoogleFonts.outfit(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w700,
-                                      color: AppTheme.textPrimary,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 8),
-                                  GestureDetector(
-                                    onTap: () => context.push('/experts/chat/${e['id']}'),
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                                      decoration: BoxDecoration(
-                                        gradient: AppTheme.purpleGradient,
-                                        borderRadius: BorderRadius.circular(16),
-                                      ),
-                                      child: Text(
-                                        e['online'] as bool ? 'Consult' : 'Schedule',
-                                        style: GoogleFonts.outfit(fontSize: 11, fontWeight: FontWeight.w700, color: Colors.white),
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                      );
-                    },
-                  ),
+                            )
+                          : _errorMessage != null
+                              ? _buildErrorState()
+                              : _verifiedPandits.isEmpty
+                                  ? _buildEmptyState()
+                                  : _buildPanditsList(),
                 ),
               ],
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildPremiumLockScreen(BuildContext context) {
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: Container(
+          padding: const EdgeInsets.all(24),
+          decoration: BoxDecoration(
+            color: AppTheme.cardBg,
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(
+              color: AppTheme.starGold.withValues(alpha: 0.45),
+              width: 1.5,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: AppTheme.royalPurple.withValues(alpha: 0.28),
+                blurRadius: 28,
+                spreadRadius: 2,
+              ),
+            ],
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(18),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: AppTheme.starGold.withValues(alpha: 0.14),
+                  border: Border.all(
+                    color: AppTheme.starGold.withValues(alpha: 0.5),
+                  ),
+                ),
+                child: const Icon(
+                  Icons.lock_outline_rounded,
+                  size: 40,
+                  color: AppTheme.starGold,
+                ),
+              ),
+              const SizedBox(height: 18),
+              Text(
+                'Unlock Verified Pandit Consultations',
+                textAlign: TextAlign.center,
+                style: GoogleFonts.outfit(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w800,
+                  color: AppTheme.textPrimary,
+                ),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                'Connect with verified astrology experts through personalised consultations.\n\nSubscribe to Gold, Platinum or Diamond to access this premium feature.',
+                textAlign: TextAlign.center,
+                style: GoogleFonts.outfit(
+                  fontSize: 13.5,
+                  color: AppTheme.textSecondary,
+                  height: 1.5,
+                ),
+              ),
+              const SizedBox(height: 22),
+              SizedBox(
+                width: double.infinity,
+                height: 52,
+                child: ElevatedButton(
+                  onPressed: () => context.push('/subscribe'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppTheme.starGold,
+                    foregroundColor: AppTheme.deepSpace,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                  ),
+                  child: Text(
+                    'Explore Premium Plans',
+                    style: GoogleFonts.outfit(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildErrorState() {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(
+              Icons.cloud_off_rounded,
+              size: 42,
+              color: AppTheme.errorRed,
+            ),
+            const SizedBox(height: 12),
+            Text(
+              _errorMessage ?? 'Unable to load verified Pandits.',
+              textAlign: TextAlign.center,
+              style: GoogleFonts.outfit(
+                fontSize: 13.5,
+                color: AppTheme.textSecondary,
+              ),
+            ),
+            const SizedBox(height: 16),
+            ElevatedButton(
+              onPressed: _loadVerifiedPandits,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppTheme.starGold,
+                foregroundColor: AppTheme.deepSpace,
+              ),
+              child: const Text('Retry'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEmptyState() {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Container(
+          padding: const EdgeInsets.all(22),
+          decoration: BoxDecoration(
+            color: AppTheme.cardBg,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: AppTheme.divider),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                Icons.verified_user_outlined,
+                size: 42,
+                color: AppTheme.starGold,
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'No Verified Pandits Available Yet',
+                textAlign: TextAlign.center,
+                style: GoogleFonts.outfit(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  color: AppTheme.textPrimary,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Only backend-verified Pandits are shown here. Check back soon or use the AI Astrologer Guide in the meantime.',
+                textAlign: TextAlign.center,
+                style: GoogleFonts.outfit(
+                  fontSize: 12.5,
+                  color: AppTheme.textMuted,
+                  height: 1.45,
+                ),
+              ),
+              const SizedBox(height: 16),
+              OutlinedButton(
+                onPressed: _loadVerifiedPandits,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppTheme.starGold,
+                  side: BorderSide(
+                    color: AppTheme.starGold.withValues(alpha: 0.4),
+                  ),
+                ),
+                child: const Text('Refresh Directory'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPanditsList() {
+    return RefreshIndicator(
+      onRefresh: _loadVerifiedPandits,
+      child: ListView.builder(
+        padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+        itemCount: _verifiedPandits.length,
+        itemBuilder: (context, index) {
+          final pandit = _verifiedPandits[index];
+          final isVerified = pandit['isVerified'] == true;
+          final isAvailable = pandit['isAvailable'] == true;
+          final languages = (pandit['languages'] is List)
+              ? (pandit['languages'] as List).join(', ')
+              : '';
+          final exp = pandit['experienceYears'] ?? 0;
+
+          return Container(
+            margin: const EdgeInsets.only(bottom: 14),
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: AppTheme.cardBg,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: AppTheme.divider),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    CircleAvatar(
+                      radius: 26,
+                      backgroundColor:
+                          AppTheme.royalPurple.withValues(alpha: 0.3),
+                      backgroundImage: pandit['avatarUrl'] != null
+                          ? NetworkImage(pandit['avatarUrl'].toString())
+                          : null,
+                      child: pandit['avatarUrl'] == null
+                          ? const Icon(
+                              Icons.person_outline,
+                              color: AppTheme.starGold,
+                            )
+                          : null,
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  (pandit['name'] ?? '').toString(),
+                                  style: GoogleFonts.outfit(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppTheme.textPrimary,
+                                  ),
+                                ),
+                              ),
+                              if (isVerified) ...[
+                                const SizedBox(width: 6),
+                                const Icon(
+                                  Icons.verified_rounded,
+                                  size: 16,
+                                  color: AppTheme.successGreen,
+                                ),
+                              ],
+                            ],
+                          ),
+                          Text(
+                            (pandit['specialisation'] ?? '').toString(),
+                            style: GoogleFonts.outfit(
+                              fontSize: 12.5,
+                              color: AppTheme.starGold,
+                            ),
+                          ),
+                          Text(
+                            '$exp yrs exp · $languages',
+                            style: GoogleFonts.outfit(
+                              fontSize: 11.5,
+                              color: AppTheme.textMuted,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: (isAvailable
+                                ? AppTheme.successGreen
+                                : AppTheme.textMuted)
+                            .withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        isAvailable ? 'Available' : 'Offline',
+                        style: GoogleFonts.outfit(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          color: isAvailable
+                              ? AppTheme.successGreen
+                              : AppTheme.textMuted,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  (pandit['bio'] ?? '').toString(),
+                  style: GoogleFonts.outfit(
+                    fontSize: 12,
+                    color: AppTheme.textSecondary,
+                    height: 1.4,
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
       ),
     );
   }

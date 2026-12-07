@@ -16,8 +16,6 @@ model User {
   displayName           String?          @default("Cosmic Seeker")
   avatarUrl             String?
   zodiacSign            String?          @default("Scorpio")
-  walletMinutes         Int              @default(5)
-  walletCoins           Decimal          @default(0.0) @db.Decimal(10, 2)
   isSubscribed          Boolean          @default(false)
   subscriptionTier      String?          @default("Free")
   subscriptionExpiresAt DateTime?
@@ -32,10 +30,138 @@ model User {
   palmReadings          PalmReading[]
   consultations         Consultation[]
   iapPurchases          IapPurchase[]
-  walletLedger          WalletLedger[]
+  subscriptions         UserSubscription[]
+  entitlement           UserEntitlement?
+  paymentEvents         PaymentEvent[]
+  purchasedReports      PurchasedReport[]
+  featureResults        FeatureResult[]
+  aiMessages            AiConversationMessage[]
   notifications         Notification[]
 
   @@map("users")
+}
+
+model SubscriptionProduct {
+  id            String   @id @default(uuid())
+  productId     String   @unique
+  planName      String   // "Gold" | "Platinum" | "Diamond"
+  tierRank      Int      // 1=Gold, 2=Platinum, 3=Diamond
+  billingPeriod String   // "monthly" | "yearly"
+  playConfig    Json     // Base plan ID, intro offer config (₹11 for 7 days)
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@map("subscription_products")
+}
+
+model UserSubscription {
+  id             String    @id @default(uuid())
+  userId         String
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  productId      String
+  purchaseToken  String    @unique
+  orderId        String?
+  status         String    @default("active") // "active" | "canceled" | "expired" | "grace_period" | "on_hold" | "revoked"
+  startDate      DateTime  @default(now())
+  expiryDate     DateTime?
+  autoRenew      Boolean   @default(true)
+  lastVerifiedAt DateTime  @default(now())
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@map("user_subscriptions")
+}
+
+model UserEntitlement {
+  id         String    @id @default(uuid())
+  userId     String    @unique
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tier       String    @default("free") // "free" | "gold" | "platinum" | "diamond"
+  features   Json      // Resolved feature flags map
+  status     String    @default("active") // "active" | "expired" | "revoked"
+  validFrom  DateTime  @default(now())
+  validUntil DateTime?
+  updatedAt  DateTime  @updatedAt
+
+  @@map("user_entitlements")
+}
+
+model PaymentEvent {
+  id               String   @id @default(uuid())
+  userId           String?
+  user             User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  eventType        String   // "SUBSCRIPTION_VERIFIED" | "RTDN_RENEWED" | "RTDN_CANCELED" | "RTDN_REVOKED" | "REPORT_VERIFIED"
+  playReference    String
+  productId        String?
+  processingStatus String   @default("processed") // "processed" | "ignored" | "failed"
+  payload          Json?
+  createdAt        DateTime @default(now())
+
+  @@map("payment_events")
+}
+
+model PurchasedReport {
+  id                 String   @id @default(uuid())
+  userId             String
+  user               User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  reportProductId    String   // "kundli_detailed_report" | "kundli_compatibility_report" | "career_astrology_report" | "personalised_astrology_report"
+  purchaseToken      String   @unique
+  orderId            String?
+  verificationStatus String   @default("verified") // "verified" | "pending" | "revoked"
+  accessStatus       String   @default("active") // "active" | "revoked"
+  purchasedAt        DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  @@unique([userId, reportProductId])
+  @@map("purchased_reports")
+}
+
+model FeatureResult {
+  id            String   @id @default(uuid())
+  userId        String
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  featureType   String   // "palm_reading" | "horoscope" | "vastu" | "kundli"
+  inputHash     String
+  inputSummary  Json
+  resultContent Json
+  provider      String   @default("gemini")
+  modelVersion  String?
+  status        String   @default("completed")
+  createdAt     DateTime @default(now())
+
+  @@index([userId, featureType, inputHash])
+  @@map("feature_results")
+}
+
+model AiConversationMessage {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expertId  String
+  role      String   // "user" | "model"
+  content   String
+  createdAt DateTime @default(now())
+
+  @@index([userId, expertId, createdAt])
+  @@map("ai_conversation_messages")
+}
+
+model VerifiedPandit {
+  id              String   @id @default(uuid())
+  name            String
+  avatarUrl       String?
+  languages       String[]
+  specialisation  String
+  experienceYears Int      @default(0)
+  bio             String
+  isAvailable     Boolean  @default(false)
+  isVerified      Boolean  @default(false)
+  ratePerMinute   Decimal? @db.Decimal(8, 2)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@map("verified_pandits")
 }
 
 model Notification {
@@ -44,7 +170,7 @@ model Notification {
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   title     String
   body      String
-  type      String   @default("DAILY_HOROSCOPE") // "DAILY_HOROSCOPE" | "RAHU_KAAL" | "CONSULTATION" | "WALLET"
+  type      String   @default("DAILY_HOROSCOPE") // "DAILY_HOROSCOPE" | "RAHU_KAAL" | "CONSULTATION" | "SUBSCRIPTION"
   data      Json?
   isRead    Boolean  @default(false)
   createdAt DateTime @default(now())
@@ -107,7 +233,7 @@ model IapPurchase {
   id             String    @id @default(uuid())
   userId         String
   user           User      @relation(fields: [userId], references: [id])
-  packageName    String    @default("com.example.astrozen")
+  packageName    String    @default("com.astrozen.astrozen")
   productId      String
   purchaseToken  String    @unique
   orderId        String?
@@ -117,19 +243,4 @@ model IapPurchase {
   verifiedAt     DateTime  @default(now())
 
   @@map("iap_purchases")
-}
-
-model WalletLedger {
-  id           String   @id @default(uuid())
-  userId       String
-  user         User     @relation(fields: [userId], references: [id])
-  deltaCoins   Decimal  @default(0.0) @db.Decimal(10, 2)
-  deltaMinutes Int      @default(0)
-  balanceAfter Decimal  @default(0.0) @db.Decimal(10, 2)
-  actionType   String   // "IAP_RECHARGE" | "CONSULTATION_DEBIT" | "SIGNUP_BONUS"
-  referenceId  String?
-  description  String
-  createdAt    DateTime @default(now())
-
-  @@map("wallet_ledger")
 }

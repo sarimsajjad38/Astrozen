@@ -6,7 +6,7 @@ export class AuthService {
   /**
    * Idempotently synchronizes an authenticated Supabase user with the application
    * database. Never overwrites existing non-empty fields with empty values and
-   * never resets wallet balances or subscription state.
+   * never resets subscription or entitlement records.
    */
   public static async syncSupabaseUser(params: {
     supabaseAuthId: string;
@@ -23,6 +23,16 @@ export class AuthService {
     return this.prisma.$transaction(async (tx) => {
       const existing = await tx.user.findUnique({
         where: { supabaseAuthId: params.supabaseAuthId },
+        include: {
+          entitlement: true,
+          purchasedReports: {
+            where: { accessStatus: 'active', verificationStatus: 'verified' },
+          },
+          subscriptions: {
+            orderBy: { updatedAt: 'desc' },
+            take: 1,
+          },
+        },
       });
 
       if (existing) {
@@ -50,12 +60,22 @@ export class AuthService {
           return tx.user.update({
             where: { id: existing.id },
             data: updateData,
+            include: {
+              entitlement: true,
+              purchasedReports: {
+                where: { accessStatus: 'active', verificationStatus: 'verified' },
+              },
+              subscriptions: {
+                orderBy: { updatedAt: 'desc' },
+                take: 1,
+              },
+            },
           });
         }
         return existing;
       }
 
-      // First-time user creation: assign free-tier defaults exactly once
+      // First-time user creation: assign Free tier entitlement
       return tx.user.create({
         data: {
           supabaseAuthId: params.supabaseAuthId,
@@ -63,10 +83,29 @@ export class AuthService {
           displayName: cleanName || 'Cosmic Seeker',
           avatarUrl: cleanAvatar,
           zodiacSign: cleanZodiac || 'Scorpio',
-          walletMinutes: 5,
-          walletCoins: 0.0,
           isSubscribed: false,
           subscriptionTier: 'Free',
+          entitlement: {
+            create: {
+              tier: 'free',
+              status: 'active',
+              features: {
+                dailyHoroscope: true,
+                weeklyHoroscope: false,
+                basicKundli: true,
+                advancedKundli: false,
+                compatibilityAnalysis: false,
+                aiQuestionsLimit: 2,
+                priorityAi: false,
+                exclusiveReports: false,
+              },
+            },
+          },
+        },
+        include: {
+          entitlement: true,
+          purchasedReports: true,
+          subscriptions: true,
         },
       });
     });
@@ -82,6 +121,15 @@ export class AuthService {
     return this.prisma.user.findUnique({
       where: { id: userId },
       include: {
+        entitlement: true,
+        subscriptions: {
+          orderBy: { updatedAt: 'desc' },
+          take: 3,
+        },
+        purchasedReports: {
+          where: { accessStatus: 'active', verificationStatus: 'verified' },
+          orderBy: { purchasedAt: 'desc' },
+        },
         kundliProfiles: {
           orderBy: { createdAt: 'desc' },
           take: 5,

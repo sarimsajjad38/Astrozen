@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:provider/provider.dart';
 import '../../core/theme/app_theme.dart';
+import '../../providers/subscription_provider.dart';
 import '../../widgets/common/star_background.dart';
 
 class ExpertProfileScreen extends StatelessWidget {
@@ -167,6 +169,72 @@ class ExpertProfileScreen extends StatelessWidget {
       (e) => e['id'] == expertId,
       orElse: () => _expertsData[0],
     );
+
+    final sub = context.watch<SubscriptionProvider>();
+    if (!sub.isSubscribed) {
+      return Scaffold(
+        body: Stack(
+          children: [
+            const StarBackground(),
+            SafeArea(
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Container(
+                    padding: const EdgeInsets.all(24),
+                    decoration: BoxDecoration(
+                      color: AppTheme.cardBg,
+                      borderRadius: BorderRadius.circular(24),
+                      border: Border.all(
+                        color: AppTheme.starGold.withValues(alpha: 0.45),
+                      ),
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.lock_outline_rounded,
+                          size: 42,
+                          color: AppTheme.starGold,
+                        ),
+                        const SizedBox(height: 14),
+                        Text(
+                          'Unlock Verified Pandit Consultations',
+                          textAlign: TextAlign.center,
+                          style: GoogleFonts.outfit(
+                            fontSize: 19,
+                            fontWeight: FontWeight.w800,
+                            color: AppTheme.textPrimary,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          'Subscribe to Gold, Platinum or Diamond to access this premium feature.',
+                          textAlign: TextAlign.center,
+                          style: GoogleFonts.outfit(
+                            fontSize: 13,
+                            color: AppTheme.textSecondary,
+                          ),
+                        ),
+                        const SizedBox(height: 18),
+                        ElevatedButton(
+                          onPressed: () => context.push('/subscribe'),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppTheme.starGold,
+                            foregroundColor: AppTheme.deepSpace,
+                          ),
+                          child: const Text('Explore Premium Plans'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
 
     final expertise = (expert['expertise'] as List?) ?? [];
 

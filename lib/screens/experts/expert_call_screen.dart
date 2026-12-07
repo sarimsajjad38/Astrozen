@@ -127,25 +127,9 @@ class _ExpertCallScreenState extends State<ExpertCallScreen>
   }
 
   void _startBillingTimer() {
-    _callTimer = Timer.periodic(const Duration(seconds: 1), (t) async {
+    _callTimer = Timer.periodic(const Duration(seconds: 1), (t) {
       if (!mounted) return;
       setState(() => _secondsElapsed++);
-
-      // Every 60 seconds, deduct 1 wallet minute
-      if (_secondsElapsed > 0 && _secondsElapsed % 60 == 0) {
-        final auth = context.read<AuthProvider>();
-        if (auth.walletMinutes <= 1) {
-          // Low or zero balance warning
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Aapka consultation balance samapt hone wala hai.'),
-              backgroundColor: AppTheme.errorRed,
-              duration: Duration(seconds: 4),
-            ),
-          );
-        }
-        await auth.deductWalletMinutes(1);
-      }
     });
   }
 
@@ -353,11 +337,11 @@ class _ExpertCallScreenState extends State<ExpertCallScreen>
                             ),
                             child: Row(
                               children: [
-                                const Icon(Icons.account_balance_wallet_outlined,
+                                const Icon(Icons.auto_awesome_outlined,
                                     size: 13, color: AppTheme.starGold),
                                 const SizedBox(width: 4),
                                 Text(
-                                  '${auth.walletMinutes} mins',
+                                  'AI Vedic',
                                   style: GoogleFonts.outfit(
                                     fontSize: 11.5,
                                     color: AppTheme.textPrimary,

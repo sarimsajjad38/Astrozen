@@ -50,8 +50,6 @@ describe('Phase 1 — Backend Supabase Auth & Security', async () => {
         email: params.email ?? null,
         displayName: params.displayName?.trim() || 'Cosmic Seeker',
         zodiacSign: params.zodiacSign?.trim() || 'Scorpio',
-        walletMinutes: 5,
-        walletCoins: 0,
         isSubscribed: false,
         subscriptionTier: 'Free',
       };
@@ -219,7 +217,7 @@ describe('Phase 1 — Backend Supabase Auth & Security', async () => {
     assert.equal(body1.user.supabaseAuthId, 'supa-uuid-real');
     assert.equal(body1.user.email, 'verified@astrozen.app');
     assert.equal(body1.user.displayName, 'Sarin');
-    assert.equal(body1.user.walletMinutes, 5);
+    assert.equal(body1.user.isSubscribed, false);
 
     // 2. Repeated sync with empty fields does not duplicate or overwrite existing data
     const sync2 = await app.inject({

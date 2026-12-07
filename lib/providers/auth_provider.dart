@@ -20,7 +20,6 @@ class AuthProvider extends ChangeNotifier {
     'userGender',
     'userNakshatra',
     'hasCompletedHoroscopeProfile',
-    'walletMinutes',
     'isSubscribed',
     'subscriptionTier',
     'astrozen_local_notifs',
@@ -48,7 +47,6 @@ class AuthProvider extends ChangeNotifier {
   String? _userGender;
   String? _userNakshatra;
   bool _hasCompletedHoroscopeProfile = false;
-  int _walletMinutes = 5;
   bool _isSubscribed = false;
   String? _subscriptionTier = 'Free';
   Map<String, dynamic>? _userBirthDetails;
@@ -87,7 +85,6 @@ class AuthProvider extends ChangeNotifier {
   String? get userGender => _userGender;
   String? get userNakshatra => _userNakshatra;
   bool get hasCompletedHoroscopeProfile => _hasCompletedHoroscopeProfile;
-  int get walletMinutes => _walletMinutes;
   bool get isSubscribed => _isSubscribed;
   String? get subscriptionTier => _subscriptionTier;
   Map<String, dynamic>? get userBirthDetails => _userBirthDetails;
@@ -164,7 +161,6 @@ class AuthProvider extends ChangeNotifier {
     _hasCompletedHoroscopeProfile =
         prefs.getBool('hasCompletedHoroscopeProfile') ??
             (_userDob != null && _userDob!.isNotEmpty);
-    _walletMinutes = prefs.getInt('walletMinutes') ?? 5;
     _isSubscribed = prefs.getBool('isSubscribed') ?? false;
     _subscriptionTier = prefs.getString('subscriptionTier') ?? 'Free';
 
@@ -393,9 +389,6 @@ class AuthProvider extends ChangeNotifier {
         (data['zodiacSign'] as String).trim().isNotEmpty) {
       _userZodiac = data['zodiacSign'] as String;
     }
-    if (data['walletMinutes'] != null) {
-      _walletMinutes = (data['walletMinutes'] as num).toInt();
-    }
     if (data['isSubscribed'] != null) {
       _isSubscribed = data['isSubscribed'] as bool;
     }
@@ -409,7 +402,6 @@ class AuthProvider extends ChangeNotifier {
     if (_userName != null) await prefs.setString('userName', _userName!);
     if (_avatarUrl != null) await prefs.setString('avatarUrl', _avatarUrl!);
     if (_userZodiac != null) await prefs.setString('userZodiac', _userZodiac!);
-    await prefs.setInt('walletMinutes', _walletMinutes);
     await prefs.setBool('isSubscribed', _isSubscribed);
     if (_subscriptionTier != null) {
       await prefs.setString('subscriptionTier', _subscriptionTier!);
@@ -498,26 +490,6 @@ class AuthProvider extends ChangeNotifier {
     );
   }
 
-  Future<void> creditSubscription(int minutes, String tier) async {
-    _walletMinutes += minutes;
-    _isSubscribed = true;
-    _subscriptionTier = tier;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setInt('walletMinutes', _walletMinutes);
-    await prefs.setBool('isSubscribed', true);
-    await prefs.setString('subscriptionTier', tier);
-    notifyListeners();
-  }
-
-  Future<bool> deductWalletMinutes(int minutes) async {
-    if (_walletMinutes < minutes) return false;
-    _walletMinutes -= minutes;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setInt('walletMinutes', _walletMinutes);
-    notifyListeners();
-    return true;
-  }
-
   Future<void> logout() async {
     if (_googleInitialized) {
       try {
@@ -537,6 +509,7 @@ class AuthProvider extends ChangeNotifier {
       await prefs.remove(key);
     }
 
+    AstrozenApiService.clearUserCaches();
     _clearInMemoryUserState();
     notifyListeners();
   }
@@ -555,7 +528,6 @@ class AuthProvider extends ChangeNotifier {
     _userGender = null;
     _userNakshatra = null;
     _hasCompletedHoroscopeProfile = false;
-    _walletMinutes = 5;
     _isSubscribed = false;
     _subscriptionTier = 'Free';
     _userBirthDetails = null;

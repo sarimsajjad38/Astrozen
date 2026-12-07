@@ -5,98 +5,100 @@ import '../../core/theme/app_theme.dart';
 import '../../services/google_play_billing_service.dart';
 
 class PaymentCheckoutModal {
-  static void show(BuildContext context, Map<String, dynamic> plan, int planIndex) {
+  static void show(
+    BuildContext context, {
+    required String productId,
+    required String title,
+    required String subtitle,
+    required bool isSubscription,
+    required String billingPeriod,
+    required String dynamicPrice,
+    String? activeSubscriptionProductId,
+  }) {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (ctx) => _CheckoutSheet(plan: plan, planIndex: planIndex),
+      builder: (ctx) => _CheckoutSheet(
+        productId: productId,
+        title: title,
+        subtitle: subtitle,
+        isSubscription: isSubscription,
+        billingPeriod: billingPeriod,
+        dynamicPrice: dynamicPrice,
+        activeSubscriptionProductId: activeSubscriptionProductId,
+      ),
     );
   }
 }
 
 class _CheckoutSheet extends StatefulWidget {
-  final Map<String, dynamic> plan;
-  final int planIndex;
-  const _CheckoutSheet({required this.plan, required this.planIndex});
+  final String productId;
+  final String title;
+  final String subtitle;
+  final bool isSubscription;
+  final String billingPeriod;
+  final String dynamicPrice;
+  final String? activeSubscriptionProductId;
+
+  const _CheckoutSheet({
+    required this.productId,
+    required this.title,
+    required this.subtitle,
+    required this.isSubscription,
+    required this.billingPeriod,
+    required this.dynamicPrice,
+    this.activeSubscriptionProductId,
+  });
 
   @override
   State<_CheckoutSheet> createState() => _CheckoutSheetState();
 }
 
 class _CheckoutSheetState extends State<_CheckoutSheet> {
-  final GooglePlayBillingService _billingService = GooglePlayBillingService();
-  int _selectedMethod = 0; // 0=Google Play Balance (Recommended), 1=Google Play UPI / Cards
+  final GooglePlayBillingService _billing = GooglePlayBillingService();
   bool _isProcessing = false;
   bool _isSuccess = false;
-  String _txnId = '';
-  String _errorMessage = '';
+  bool _isPending = false;
+  String _statusMessage = '';
 
   @override
   void initState() {
     super.initState();
-    _billingService.init(context);
-    _billingService.onPurchaseResult = (msg, success) {
+    _billing.init(context);
+    _billing.onPurchaseResult = (msg, success, {bool isPending = false}) {
       if (!mounted) return;
       setState(() {
         _isProcessing = false;
-        if (success) {
-          _isSuccess = true;
-          _txnId = 'GPA.${DateTime.now().millisecondsSinceEpoch.toString().substring(3)}';
-        } else {
-          _errorMessage = msg;
-        }
+        _isPending = isPending;
+        _isSuccess = success;
+        _statusMessage = msg;
       });
     };
   }
 
-  String _getProductId() {
-    switch (widget.planIndex) {
-      case 0:
-        return GooglePlayBillingService.trialVipId;
-      case 1:
-        return GooglePlayBillingService.monthlyVipId;
-      case 2:
-        return GooglePlayBillingService.annualVipId;
-      default:
-        return GooglePlayBillingService.monthlyVipId;
-    }
-  }
-
-  void _processGooglePlayPayment() async {
+  Future<void> _startGooglePlayCheckout() async {
+    if (_isProcessing) return;
     setState(() {
       _isProcessing = true;
-      _errorMessage = '';
+      _statusMessage = '';
+      _isPending = false;
     });
 
-    final productId = _getProductId();
-    final price = widget.plan['price'] as int;
-    final planName = widget.plan['name'] as String;
-
-    final success = await _billingService.buyWithGooglePlay(
+    final launched = await _billing.buyProduct(
       context,
-      productId: productId,
-      isSubscription: true,
-      fallbackName: planName,
-      fallbackPrice: price,
+      productId: widget.productId,
+      isSubscription: widget.isSubscription,
+      activeSubscriptionProductId: widget.activeSubscriptionProductId,
     );
 
-    if (mounted) {
-      setState(() {
-        _isProcessing = false;
-        if (success) {
-          _isSuccess = true;
-          _txnId = 'GPA.${DateTime.now().millisecondsSinceEpoch.toString().substring(3)}';
-        }
-      });
+    if (!launched && mounted && _isProcessing) {
+      setState(() => _isProcessing = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final plan = widget.plan;
-    final price = plan['price'] as int;
-
     return Container(
       padding: const EdgeInsets.fromLTRB(24, 20, 24, 30),
       decoration: const BoxDecoration(
@@ -104,7 +106,7 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
         borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
       child: _isSuccess
-          ? _buildSuccessReceipt()
+          ? _buildSuccessState()
           : Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -120,166 +122,130 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                   ),
                 ),
                 const SizedBox(height: 18),
-
-                // Order Summary Header
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          plan['name'] as String,
-                          style: GoogleFonts.outfit(
-                            fontSize: 18,
-                            fontWeight: FontWeight.w700,
-                            color: AppTheme.textPrimary,
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            widget.title,
+                            style: GoogleFonts.outfit(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w700,
+                              color: AppTheme.textPrimary,
+                            ),
                           ),
-                        ),
-                        Text(
-                          '${plan['duration']} Unlimited Access',
-                          style: GoogleFonts.outfit(fontSize: 12, color: AppTheme.textMuted),
-                        ),
-                      ],
+                          Text(
+                            widget.subtitle,
+                            style: GoogleFonts.outfit(
+                              fontSize: 12,
+                              color: AppTheme.textMuted,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                     Text(
-                      '₹$price',
+                      widget.isSubscription ? '₹11' : widget.dynamicPrice,
                       style: GoogleFonts.outfit(
-                        fontSize: 24,
+                        fontSize: 22,
                         fontWeight: FontWeight.w800,
                         color: AppTheme.starGold,
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 14),
-                const Divider(color: AppTheme.divider),
-                const SizedBox(height: 14),
+                const SizedBox(height: 16),
 
-                // Payment Options Title
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      'Payment Method',
-                      style: GoogleFonts.outfit(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: AppTheme.textSecondary,
-                      ),
+                // Billing Disclosure Box
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: AppTheme.cardBgLight,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: AppTheme.starGold.withValues(alpha: 0.25),
                     ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: AppTheme.starGold.withValues(alpha: 0.15),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Row(
-                        children: [
-                          const Icon(Icons.verified_user_rounded, size: 12, color: AppTheme.starGold),
-                          const SizedBox(width: 4),
-                          Text(
-                            'Google Play Secured',
-                            style: GoogleFonts.outfit(
-                              fontSize: 10.5,
-                              color: AppTheme.starGold,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-
-                // ── Google Play Balance (Option 0 - Recommended) ────
-                _PaymentTile(
-                  icon: Icons.play_arrow_rounded,
-                  title: 'Google Play Balance',
-                  subtitle: 'Use Play Store balance, Gift Cards & Play Points',
-                  badge: 'RECOMMENDED',
-                  isSelected: _selectedMethod == 0,
-                  onTap: () => setState(() => _selectedMethod = 0),
-                ),
-                const SizedBox(height: 8),
-
-                // ── Google Play UPI & Saved Cards (Option 1) ─────────
-                _PaymentTile(
-                  icon: Icons.account_balance_wallet_rounded,
-                  title: 'Google Play UPI & Cards',
-                  subtitle: 'GPay, PhonePe, Paytm, or Credit/Debit Cards via Play Store',
-                  isSelected: _selectedMethod == 1,
-                  onTap: () => setState(() => _selectedMethod = 1),
-                ),
-
-                if (_errorMessage.isNotEmpty) ...[
-                  const SizedBox(height: 10),
-                  Text(
-                    _errorMessage,
-                    style: GoogleFonts.outfit(fontSize: 12, color: AppTheme.errorRed),
                   ),
+                  child: Text(
+                    widget.isSubscription
+                        ? '• Paid Introductory Offer: ₹11 for the first 7 days (subject to Google Play eligibility).\n'
+                          '• Renewal: Automatically renews at ${widget.dynamicPrice} (${widget.billingPeriod}) after 7 days.\n'
+                          '• Cancel anytime in Google Play → Subscriptions before renewal.\n'
+                          '• Google Play determines eligible payment methods (including Google Play Balance when available; recurring renewals require an eligible payment method).'
+                        : '• One-time purchase via Google Play (${widget.dynamicPrice}).\n'
+                          '• Permanently unlocks this digital report after backend verification.\n'
+                          '• Google Play Balance may be used when offered at checkout.',
+                    style: GoogleFonts.outfit(
+                      fontSize: 11.5,
+                      color: AppTheme.textSecondary,
+                      height: 1.45,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+
+                if (_statusMessage.isNotEmpty) ...[
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: (_isPending
+                              ? AppTheme.starGold
+                              : AppTheme.errorRed)
+                          .withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: _isPending
+                            ? AppTheme.starGold
+                            : AppTheme.errorRed,
+                      ),
+                    ),
+                    child: Text(
+                      _statusMessage,
+                      style: GoogleFonts.outfit(
+                        fontSize: 12,
+                        color: AppTheme.textPrimary,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
                 ],
 
-                const SizedBox(height: 22),
-
-                // Pay Button
                 SizedBox(
                   width: double.infinity,
-                  child: ElevatedButton(
-                    onPressed: _isProcessing ? null : _processGooglePlayPayment,
+                  height: 52,
+                  child: ElevatedButton.icon(
+                    onPressed:
+                        _isProcessing ? null : _startGooglePlayCheckout,
+                    icon: _isProcessing
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: AppTheme.deepSpace,
+                            ),
+                          )
+                        : const Icon(Icons.shop_rounded, size: 20),
+                    label: Text(
+                      _isProcessing
+                          ? 'Connecting to Google Play...'
+                          : 'Continue with Google Play',
+                      style: GoogleFonts.outfit(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: AppTheme.starGold,
                       foregroundColor: AppTheme.deepSpace,
-                      padding: const EdgeInsets.symmetric(vertical: 16),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(16),
                       ),
                     ),
-                    child: _isProcessing
-                        ? Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              const SizedBox(
-                                width: 18,
-                                height: 18,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: AppTheme.deepSpace,
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              Text(
-                                'Connecting Google Play Billing...',
-                                style: GoogleFonts.outfit(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w700,
-                                  color: AppTheme.deepSpace,
-                                ),
-                              ),
-                            ],
-                          )
-                        : Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              const Icon(Icons.shop_two_rounded, size: 20),
-                              const SizedBox(width: 8),
-                              Text(
-                                'Pay ₹$price with Google Play',
-                                style: GoogleFonts.outfit(
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ],
-                          ),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Center(
-                  child: Text(
-                    'Direct Google Play In-App Billing · Instant Verification',
-                    style: GoogleFonts.outfit(fontSize: 11, color: AppTheme.textMuted),
                   ),
                 ),
               ],
@@ -287,193 +253,58 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
     );
   }
 
-  Widget _buildSuccessReceipt() {
+  Widget _buildSuccessState() {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        const SizedBox(height: 10),
-        Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: AppTheme.successGreen.withValues(alpha: 0.15),
-          ),
-          child: const Icon(Icons.check_circle_rounded, color: AppTheme.successGreen, size: 52),
+        const Icon(
+          Icons.verified_rounded,
+          color: AppTheme.successGreen,
+          size: 56,
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 14),
         Text(
-          'Google Play Payment Verified!',
+          'Verified & Unlocked',
           style: GoogleFonts.outfit(
             fontSize: 20,
             fontWeight: FontWeight.w700,
-            color: AppTheme.starGold,
+            color: AppTheme.textPrimary,
           ),
         ),
         const SizedBox(height: 6),
         Text(
-          'Your ${widget.plan['name']} is now active via Google Play balance.',
-          style: GoogleFonts.outfit(fontSize: 13, color: AppTheme.textSecondary),
-        ),
-        const SizedBox(height: 18),
-
-        Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: AppTheme.cardBgLight,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: AppTheme.divider),
-          ),
-          child: Column(
-            children: [
-              _ReceiptRow('Google Play Order ID', _txnId),
-              const Divider(color: AppTheme.divider, height: 16),
-              _ReceiptRow('Plan Name', widget.plan['name'] as String),
-              const Divider(color: AppTheme.divider, height: 16),
-              _ReceiptRow('Amount Paid', '₹${widget.plan['price']} (Google Play)'),
-              const Divider(color: AppTheme.divider, height: 16),
-              const _ReceiptRow('Status', 'Active · Cloud Synchronized'),
-            ],
+          _statusMessage.isNotEmpty
+              ? _statusMessage
+              : 'Your Google Play purchase has been verified by AstroZen.',
+          textAlign: TextAlign.center,
+          style: GoogleFonts.outfit(
+            fontSize: 13,
+            color: AppTheme.textSecondary,
           ),
         ),
-        const SizedBox(height: 24),
-
+        const SizedBox(height: 20),
         SizedBox(
           width: double.infinity,
+          height: 48,
           child: ElevatedButton(
             onPressed: () {
               Navigator.pop(context);
               context.go('/home');
             },
-            child: const Text('Access Cosmic Guidance'),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _PaymentTile extends StatelessWidget {
-  final IconData icon;
-  final String title;
-  final String subtitle;
-  final String? badge;
-  final bool isSelected;
-  final VoidCallback onTap;
-
-  const _PaymentTile({
-    required this.icon,
-    required this.title,
-    required this.subtitle,
-    this.badge,
-    required this.isSelected,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: isSelected ? AppTheme.royalPurple.withValues(alpha: 0.15) : AppTheme.cardBgLight,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: isSelected ? AppTheme.starGold : AppTheme.divider,
-            width: isSelected ? 1.5 : 1,
-          ),
-        ),
-        child: Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: isSelected
-                    ? AppTheme.starGold.withValues(alpha: 0.2)
-                    : AppTheme.cardBg,
-              ),
-              child: Icon(
-                icon,
-                color: isSelected ? AppTheme.starGold : AppTheme.textSecondary,
-                size: 20,
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppTheme.starGold,
+              foregroundColor: AppTheme.deepSpace,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
               ),
             ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Text(
-                        title,
-                        style: GoogleFonts.outfit(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                          color: AppTheme.textPrimary,
-                        ),
-                      ),
-                      if (badge != null) ...[
-                        const SizedBox(width: 8),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                          decoration: BoxDecoration(
-                            color: AppTheme.starGold,
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: Text(
-                            badge!,
-                            style: GoogleFonts.outfit(
-                              fontSize: 9,
-                              fontWeight: FontWeight.w800,
-                              color: AppTheme.deepSpace,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    subtitle,
-                    style: GoogleFonts.outfit(fontSize: 11.5, color: AppTheme.textMuted),
-                  ),
-                ],
+            child: Text(
+              'Continue',
+              style: GoogleFonts.outfit(
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
               ),
             ),
-            Icon(
-              isSelected ? Icons.radio_button_checked_rounded : Icons.radio_button_off_rounded,
-              color: isSelected ? AppTheme.starGold : AppTheme.textMuted,
-              size: 20,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _ReceiptRow extends StatelessWidget {
-  final String label;
-  final String value;
-  const _ReceiptRow(this.label, this.value);
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [
-        Text(
-          label,
-          style: GoogleFonts.outfit(fontSize: 12.5, color: AppTheme.textSecondary),
-        ),
-        Text(
-          value,
-          style: GoogleFonts.outfit(
-            fontSize: 12.5,
-            fontWeight: FontWeight.w600,
-            color: AppTheme.textPrimary,
           ),
         ),
       ],
